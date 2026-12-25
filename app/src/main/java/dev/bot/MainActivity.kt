@@ -6,27 +6,67 @@ import android.os.Bundle
 import android.provider.Settings
 import android.speech.RecognizerIntent
 import android.widget.*
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import org.json.JSONArray
+import java.text.DateFormat
+import java.util.Date
 
 class MainActivity : Activity() {
+    private val prefs by lazy { getSharedPreferences("bot", MODE_PRIVATE) }
+    private lateinit var history: LinearLayout
+
+    private fun card(v: TextView) = v.apply {
+        setTextColor(Color.WHITE); setHintTextColor(Color.GRAY); textSize = 15f; setPadding(40, 32, 40, 32)
+        background = GradientDrawable().apply { cornerRadius = 36f; setColor(0xFF221B3A.toInt()) }
+        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = 24 }
+    }
+
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
-        val p = getSharedPreferences("bot", MODE_PRIVATE)
-        val key = EditText(this).apply { hint = "Gemini API key"; inputType = 129; setText(p.getString("key", "")) }
-        val model = EditText(this).apply { hint = "Model ID"; setText(p.getString("model", "gemini-3.1-flash-lite")) }
+        val key = EditText(this).apply { hint = "Gemini API key"; inputType = 129; setText(prefs.getString("key", "")) }
+        val model = EditText(this).apply { hint = "Model IDs, separated by commas"; setText(prefs.getString("model", "gemini-3.1-flash-lite")) }
         val save = Button(this).apply {
-            text = "Save and turn on bot"
+            text = "Save and turn on bot"; isAllCaps = false
             setOnClickListener {
-                p.edit().putString("key", key.text.toString().trim())
-                    .putString("model", model.text.toString().trim()).apply()
+                prefs.edit().putString("key", key.text.toString().trim())
+                    .putString("model", model.text.toString()).apply()
                 startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
             }
         }
-        setContentView(LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; setPadding(48, 400, 48, 48)
-            addView(key); addView(model); addView(save)
-        })
+        history = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val page = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(48, 48, 48, 48)
+            addView(TextView(context).apply { text = "PocketBot"; textSize = 30f; setTextColor(Color.WHITE); setPadding(0, 0, 0, 40) })
+            addView(card(key)); addView(card(model)); addView(card(save))
+            addView(TextView(context).apply { text = "History"; textSize = 20f; setTextColor(Color.WHITE); setPadding(0, 24, 0, 24) })
+            addView(history)
+        }
+        setContentView(ScrollView(this).apply { fitsSystemWindows = true; setBackgroundColor(0xFF12101F.toInt()); addView(page) })
     }
-    override fun onResume() { super.onResume(); BotService.instance?.show() }
+
+    override fun onResume() {
+        super.onResume()
+        BotService.instance?.show()
+        history.removeAllViews()
+        val all = JSONArray(prefs.getString("history", "[]"))
+        for (i in 0 until all.length()) {
+            val h = all.getJSONObject(i)
+            val time = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(h.getLong("time")))
+            history.addView(card(TextView(this).apply {
+                text = "${h.getString("task")}\n${h.getString("status")}\n$time"
+                setOnClickListener {
+                    AlertDialog.Builder(context).setTitle("Steps").setMessage(h.getString("log"))
+                        .setPositiveButton("Copy") { _, _ ->
+                            getSystemService(ClipboardManager::class.java)
+                                .setPrimaryClip(ClipData.newPlainText("log", h.getString("task") + "\n" + h.getString("log")))
+                        }.setNegativeButton("Close", null).show()
+                }
+            }))
+        }
+    }
 }
 
 class VoiceActivity : Activity() {

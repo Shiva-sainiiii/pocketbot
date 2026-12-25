@@ -19,8 +19,8 @@ class BotService : AccessibilityService() {
     companion object { var instance: BotService? = null }
     private val ui = Handler(Looper.getMainLooper())
     private val wm by lazy { getSystemService(WINDOW_SERVICE) as WindowManager }
-    private lateinit var bot: TextView
-    private var bin: TextView? = null
+    private lateinit var bot: ImageView
+    private var bin: ImageView? = null
     private var status: TextView? = null
     @Volatile var log = "No task yet"
     @Volatile private var running = false
@@ -28,10 +28,7 @@ class BotService : AccessibilityService() {
 
     override fun onServiceConnected() {
         instance = this
-        bot = TextView(this).apply {
-            text = "◕‿◕"; textSize = 18f; gravity = Gravity.CENTER; setTextColor(Color.WHITE)
-            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0xFF6C4CF1.toInt()) }
-        }
+        bot = ImageView(this).apply { setImageResource(R.drawable.ic_bot) }
         val lp = params(170, 170).apply { gravity = Gravity.TOP or Gravity.START; y = 500 }
         var x0 = 0f; var y0 = 0f; var px = 0; var py = 0; var moved = false
         bot.setOnTouchListener { _, e ->
@@ -62,19 +59,17 @@ class BotService : AccessibilityService() {
 
     private fun showBin() {
         if (bin != null) return
-        bin = TextView(this).apply {
-            text = "🗑"; textSize = 32f; gravity = Gravity.CENTER
-            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0xDDB3261E.toInt()) }
-        }
+        bin = ImageView(this).apply { setImageResource(R.drawable.ic_bin) }
         wm.addView(bin, params(220, 220).apply { gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL; y = 100 })
     }
     private fun hideBin() { bin?.let { wm.removeView(it) }; bin = null }
 
     private fun track(s: String, last: Boolean = false) {
         log = if (log.isEmpty()) s else "$log\n$s"
+        if (last) save(s)
         ui.post {
             val v = status ?: TextView(this).apply {
-                setTextColor(Color.WHITE); setBackgroundColor(0xEE221B3A.toInt()); setPadding(30, 20, 30, 20)
+                setTextColor(Color.WHITE); background = GradientDrawable().apply { cornerRadius = 40f; setColor(0xEE221B3A.toInt()) }; setPadding(30, 20, 30, 20)
                 status = this
                 wm.addView(this, params(-2, -2).apply {
                     gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL; y = 100
@@ -87,6 +82,18 @@ class BotService : AccessibilityService() {
         }
     }
 
+    @Volatile private var current = ""
+    @Volatile private var pick = 0
+
+    private fun save(status: String) {
+        val p = getSharedPreferences("bot", MODE_PRIVATE)
+        val old = org.json.JSONArray(p.getString("history", "[]"))
+        val all = org.json.JSONArray().put(JSONObject().put("task", current).put("status", status)
+            .put("time", System.currentTimeMillis()).put("log", log))
+        for (i in 0 until minOf(old.length(), 29)) all.put(old.get(i))
+        p.edit().putString("history", all.toString()).apply()
+    }
+
     private fun front() = rootInActiveWindow?.packageName?.toString()
 
     private fun params(w: Int, h: Int) = WindowManager.LayoutParams(w, h,
@@ -97,12 +104,12 @@ class BotService : AccessibilityService() {
 
     fun run(task: String) {
         if (running) return
-        running = true; stop = false; bot.text = "•ᴗ•"; log = ""
+        running = true; stop = false; bot.setImageResource(R.drawable.ic_busy); current = task; log = ""
         track("Task: $task")
         Thread {
             try { loop(task) } catch (e: Exception) { track("❌ Error: ${e.message}", true) }
             if (stop) track("⏹ Stopped by you", true)
-            running = false; ui.post { bot.text = "◕‿◕" }
+            running = false; ui.post { bot.setImageResource(R.drawable.ic_bot) }
         }.start()
     }
 
@@ -175,9 +182,12 @@ risky is true if this step sends, deletes, buys, posts or cannot be undone.""")
         return true
     }
 
-    private fun ask(prompt: String): JSONObject {
+    private fun ask(prompt: String, tried: Int = 0): JSONObject {
         val p = getSharedPreferences("bot", MODE_PRIVATE)
-        val c = URL("https://generativelanguage.googleapis.com/v1beta/models/${p.getString("model", "")}:generateContent")
+        val models = p.getString("model", "")!!.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+        if (models.isEmpty()) error("Add a model ID in PocketBot")
+        val model = models[pick % models.size]
+        val c = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent")
             .openConnection() as HttpURLConnection
         c.doOutput = true; c.connectTimeout = 30000; c.readTimeout = 60000
         c.setRequestProperty("Content-Type", "application/json")
@@ -186,6 +196,10 @@ risky is true if this step sends, deletes, buys, posts or cannot be undone.""")
             .put("parts", org.json.JSONArray().put(JSONObject().put("text", prompt)))))
             .put("generationConfig", JSONObject().put("responseMimeType", "application/json"))
         c.outputStream.use { it.write(body.toString().toByteArray()) }
+        if (c.responseCode in listOf(404, 429, 500, 503) && tried + 1 < models.size) {
+            pick++
+            return ask(prompt, tried + 1)
+        }
         if (c.responseCode != 200) error("Gemini ${c.responseCode}: check key, model ID and quota")
         val out = JSONObject(c.inputStream.bufferedReader().readText())
         return JSONObject(out.getJSONArray("candidates").getJSONObject(0).getJSONObject("content")
