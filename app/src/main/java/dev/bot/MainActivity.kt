@@ -21,7 +21,7 @@ class MainActivity : Activity() {
             }
         }
         setContentView(LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; setPadding(48, 160, 48, 48)
+            orientation = LinearLayout.VERTICAL; setPadding(48, 400, 48, 48)
             addView(key); addView(model); addView(save)
         })
     }
