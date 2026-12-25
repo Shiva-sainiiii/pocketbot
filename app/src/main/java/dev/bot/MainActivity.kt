@@ -7,6 +7,8 @@ import android.provider.Settings
 import android.speech.RecognizerIntent
 import android.widget.*
 import android.content.ClipData
+import android.text.SpannableString
+import android.text.style.BackgroundColorSpan
 import android.content.ClipboardManager
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
@@ -56,7 +58,15 @@ class MainActivity : Activity() {
             val h = all.getJSONObject(i)
             val time = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(h.getLong("time")))
             history.addView(card(TextView(this).apply {
-                text = "${h.getString("task")}\n${h.getString("status")}\n$time"
+                val status = h.getString("status")
+                val (badge, color) = when {
+                    status.startsWith("✅") -> " Done " to 0xFF1E8E5A
+                    status.startsWith("⏹") -> " Stopped " to 0xFFB7791F
+                    else -> " Failed " to 0xFFC0392B
+                }
+                text = SpannableString("$badge\n${h.getString("task")}\n$status\n$time").apply {
+                    setSpan(BackgroundColorSpan(color.toInt()), 0, badge.length, 0)
+                }
                 setOnClickListener {
                     AlertDialog.Builder(context).setTitle("Steps").setMessage(h.getString("log"))
                         .setPositiveButton("Copy") { _, _ ->
@@ -73,11 +83,15 @@ class VoiceActivity : Activity() {
     private lateinit var input: EditText
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
-        input = EditText(this).apply { hint = "Type a task" }
+        input = EditText(this).apply {
+            hint = "Type a task"; setTextColor(Color.WHITE); setHintTextColor(Color.GRAY); setPadding(40, 32, 40, 32)
+            background = GradientDrawable().apply { cornerRadius = 36f; setColor(0xFF2D2450.toInt()); setStroke(3, 0xFF6C4CF1.toInt()) }
+        }
+        val box = FrameLayout(this).apply { setPadding(48, 24, 48, 0); addView(input) }
         val d = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle("What should I do?")
             .setMessage("Last task:\n" + (BotService.instance?.log ?: "Bot is off").takeLast(400))
-            .setView(input)
+            .setView(box)
             .setPositiveButton("Run") { _, _ ->
                 val task = input.text.toString().trim()
                 if (task.isNotEmpty()) BotService.instance?.run(task)

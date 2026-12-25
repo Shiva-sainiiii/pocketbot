@@ -29,7 +29,7 @@ class BotService : AccessibilityService() {
     override fun onServiceConnected() {
         instance = this
         bot = ImageView(this).apply { setImageResource(R.drawable.ic_bot) }
-        val lp = params(170, 170).apply { gravity = Gravity.TOP or Gravity.START; y = 500 }
+        val lp = params(130, 130).apply { gravity = Gravity.TOP or Gravity.START; y = 500 }
         var x0 = 0f; var y0 = 0f; var px = 0; var py = 0; var moved = false
         bot.setOnTouchListener { _, e ->
             when (e.action) {
@@ -53,6 +53,19 @@ class BotService : AccessibilityService() {
             true
         }
         wm.addView(bot, lp)
+        blink()
+    }
+
+    private fun blink() {
+        ui.postDelayed({
+            if (!running) {
+                bot.setImageResource(R.drawable.ic_blink)
+                ui.postDelayed({ if (!running) bot.setImageResource(R.drawable.ic_bot) }, 160)
+            }
+            blink()
+        }, (2000L..4500L).random())
+        bot.animate().scaleX(0.9f).scaleY(0.9f).setDuration(900)
+            .withEndAction { bot.animate().scaleX(1f).scaleY(1f).setDuration(900) }
     }
 
     fun show() { bot.visibility = View.VISIBLE }
@@ -227,5 +240,5 @@ risky is true if this step sends, deletes, buys, posts or cannot be undone.""")
 
     override fun onAccessibilityEvent(e: AccessibilityEvent?) {}
     override fun onInterrupt() {}
-    override fun onUnbind(i: Intent?): Boolean { stop = true; instance = null; wm.removeView(bot); return false }
+    override fun onUnbind(i: Intent?): Boolean { stop = true; instance = null; ui.removeCallbacksAndMessages(null); wm.removeView(bot); return false }
 }
