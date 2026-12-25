@@ -20,6 +20,9 @@ class BotService : AccessibilityService() {
     private val ui = Handler(Looper.getMainLooper())
     private val wm by lazy { getSystemService(WINDOW_SERVICE) as WindowManager }
     private lateinit var bot: TextView
+    private var bin: TextView? = null
+    private var status: TextView? = null
+    @Volatile var log = "No task yet"
     @Volatile private var running = false
     @Volatile private var stop = false
 
@@ -37,9 +40,15 @@ class BotService : AccessibilityService() {
                 MotionEvent.ACTION_MOVE -> {
                     val dx = e.rawX - x0; val dy = e.rawY - y0
                     if (dx * dx + dy * dy > 400) moved = true
-                    if (moved) { lp.x = px + dx.toInt(); lp.y = py + dy.toInt(); wm.updateViewLayout(bot, lp) }
+                    if (moved) { showBin(); lp.x = px + dx.toInt(); lp.y = py + dy.toInt(); wm.updateViewLayout(bot, lp) }
                 }
-                MotionEvent.ACTION_UP -> if (!moved) {
+                MotionEvent.ACTION_CANCEL -> hideBin()
+                MotionEvent.ACTION_UP -> if (moved) {
+                    val m = resources.displayMetrics
+                    val drop = e.rawY > m.heightPixels - 450 && Math.abs(e.rawX - m.widthPixels / 2) < 250
+                    hideBin()
+                    if (drop) { stop = true; bot.visibility = View.GONE; say("Bot hidden. Open PocketBot to bring it back") }
+                } else {
                     if (running) { stop = true; say("Stopping") }
                     else startActivity(Intent(this, VoiceActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 }
@@ -49,6 +58,37 @@ class BotService : AccessibilityService() {
         wm.addView(bot, lp)
     }
 
+    fun show() { bot.visibility = View.VISIBLE }
+
+    private fun showBin() {
+        if (bin != null) return
+        bin = TextView(this).apply {
+            text = "🗑"; textSize = 32f; gravity = Gravity.CENTER
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0xDDB3261E.toInt()) }
+        }
+        wm.addView(bin, params(220, 220).apply { gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL; y = 100 })
+    }
+    private fun hideBin() { bin?.let { wm.removeView(it) }; bin = null }
+
+    private fun track(s: String, last: Boolean = false) {
+        log = if (log.isEmpty()) s else "$log\n$s"
+        ui.post {
+            val v = status ?: TextView(this).apply {
+                setTextColor(Color.WHITE); setBackgroundColor(0xEE221B3A.toInt()); setPadding(30, 20, 30, 20)
+                status = this
+                wm.addView(this, params(-2, -2).apply {
+                    gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL; y = 100
+                    flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                })
+            }
+            v.text = s
+            ui.removeCallbacksAndMessages(v)
+            if (last) ui.postAtTime({ wm.removeView(v); status = null }, v, SystemClock.uptimeMillis() + 5000)
+        }
+    }
+
+    private fun front() = rootInActiveWindow?.packageName?.toString()
+
     private fun params(w: Int, h: Int) = WindowManager.LayoutParams(w, h,
         WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
         WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT)
@@ -57,18 +97,23 @@ class BotService : AccessibilityService() {
 
     fun run(task: String) {
         if (running) return
-        running = true; stop = false; bot.text = "•ᴗ•"
+        running = true; stop = false; bot.text = "•ᴗ•"; log = ""
+        track("Task: $task")
         Thread {
-            try { loop(task) } catch (e: Exception) { say("Error: ${e.message}") }
+            try { loop(task) } catch (e: Exception) { track("❌ Error: ${e.message}", true) }
+            if (stop) track("⏹ Stopped by you", true)
             running = false; ui.post { bot.text = "◕‿◕" }
         }.start()
     }
 
     private fun loop(task: String) {
         val history = StringBuilder()
-        repeat(25) {
-            Thread.sleep(4200) // stays under 15 requests a minute
+        var expected: String? = null
+        repeat(25) { step ->
+            Thread.sleep(if (step == 0) 4200L else 2700L) // stays under 15 requests a minute
             if (stop) return
+            if (expected != null && front() != expected) { track("⏹ Stopped: the app changed", true); return }
+            val current = front()
             val nodes = mutableListOf<Node>()
             val screen = StringBuilder()
             fun walk(n: Node?) {
@@ -91,13 +136,16 @@ Reply with one JSON object: {"action":"open|tap|type|scroll|back|done","index":0
 open: text is the app name. type: index of an input, text to enter. done: text is the result.
 risky is true if this step sends, deletes, buys, posts or cannot be undone.""")
             if (stop) return
+            if (front() != current) { track("⏹ Stopped: the app changed", true); return }
             val act = a.getString("action"); val text = a.optString("text")
             val node = nodes.getOrNull(a.optInt("index", -1))
             val label = "${node?.text ?: ""} ${node?.contentDescription ?: ""} ${node?.viewIdResourceName ?: ""}"
-            if (act == "done") { say(text); return }
+            if (act == "done") { track("✅ $text", true); return }
+            track("Step ${step + 1}: $act ${a.optString("why")}")
             val risky = a.optBoolean("risky") ||
                 (act == "tap" && Regex("send|delete|remove|pay|post|empty", RegexOption.IGNORE_CASE).containsMatchIn(label))
-            if (risky && !confirm("${a.optString("why")}\n\n$act: $label")) { say("Cancelled"); return }
+            if (risky && !confirm("${a.optString("why")}\n\n$act: $label")) { track("❌ Cancelled", true); return }
+            if (front() != current) { track("⏹ Stopped: the app changed", true); return }
             val ok = when (act) {
                 "open" -> open(text)
                 "tap" -> generateSequence(node) { it.parent }.firstOrNull { it.isClickable }
@@ -110,8 +158,10 @@ risky is true if this step sends, deletes, buys, posts or cannot be undone.""")
                 else -> false
             }
             history.append("$act $label $text -> ${if (ok) "ok" else "failed"}\n")
+            Thread.sleep(1500)
+            expected = front()
         }
-        say("Stopped after 25 steps")
+        track("❌ Not finished after 25 steps", true)
     }
 
     private fun open(name: String): Boolean {
