@@ -10,6 +10,7 @@ import android.content.ClipData
 import android.graphics.Typeface
 import android.view.View
 import android.text.SpannableString
+import android.text.style.ImageSpan
 import android.text.style.BackgroundColorSpan
 import android.content.ClipboardManager
 import android.graphics.Color
@@ -65,7 +66,7 @@ class MainActivity : Activity() {
                 override fun afterTextChanged(s: android.text.Editable?) {}
             })
         }
-        fun button(label: String, color: Int, radius: Float, act: () -> Unit) = Button(this).apply {
+        fun button(label: CharSequence, color: Int, radius: Float, act: () -> Unit) = Button(this).apply {
             text = label; isAllCaps = false; textSize = 15f; stateListAnimator = null
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             setTextColor(0xFFFFF4E0.toInt()); setPadding(32, 40, 32, 40)
@@ -80,11 +81,11 @@ class MainActivity : Activity() {
         fun momo(act: (BotService) -> Unit) {
             BotService.instance?.let(act) ?: Toast.makeText(this, "Start Momo first", Toast.LENGTH_SHORT).show()
         }
-        fun heading(t: String, size: Float) = TextView(this).apply {
+        fun heading(t: CharSequence, size: Float) = TextView(this).apply {
             text = t; textSize = size; setTextColor(BROWN); setPadding(8, 32, 0, 24)
             typeface = Typeface.create("casual", Typeface.BOLD)
         }
-        val start = button("Start Momo", ORANGE, 100f) {
+        val start = button("Start Momo".withIcon(R.drawable.ic_play), ORANGE, 100f) {
             val running = BotService.instance
             if (running != null) running.show() else {
                 Toast.makeText(this, "Open Downloaded apps, then turn Momo on", Toast.LENGTH_LONG).show()
@@ -94,9 +95,9 @@ class MainActivity : Activity() {
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; setPadding(48, 48, 48, 48)
             addView(heading("Momo", 38f))
-            addView(row(start, button("Sleep fully", BROWN, 100f) { BotService.instance?.shutdown() }))
+            addView(row(start, button("Sleep fully".withIcon(R.drawable.ic_moon), BROWN, 100f) { BotService.instance?.shutdown() }))
             addView(heading("Setup", 20f))
-            addView(card(name)); addView(card(key)); addView(card(model))
+            addView(card(name).lead(R.drawable.ic_user)); addView(card(key).lead(R.drawable.ic_key)); addView(card(model).lead(R.drawable.ic_chip))
             addView(save.apply {
                 isAllCaps = false; stateListAnimator = null; setTextColor(0xFFFFF4E0.toInt())
                 background = GradientDrawable().apply { cornerRadius = 28f; setColor(ORANGE) }
@@ -104,14 +105,25 @@ class MainActivity : Activity() {
             addView(heading("Personality", 20f))
             addView(toggle("Voice only: tap, speak, go", "voiceOnly", false))
             addView(toggle("Sounds and chatter", "sound", true))
-            addView(row(button("Make cute voice", ORANGE, 56f) { momo { it.makeVoice() } },
-                button("Phone voice", BROWN, 56f) { momo { it.nextVoice() } }))
+            addView(button("Make cute voice".withIcon(R.drawable.ic_voice), ORANGE, 56f) { momo { it.makeVoice() } })
+            (getChildAt(childCount - 1).layoutParams as LinearLayout.LayoutParams).bottomMargin = 24
             addView(card(usage))
-            addView(heading("History", 20f))
+            addView(heading("History".withIcon(R.drawable.ic_chart, BROWN), 20f))
             addView(history)
         }
+        save.text = "Save and turn on Momo".withIcon(R.drawable.ic_check)
         window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
         setContentView(ScrollView(this).apply { fitsSystemWindows = true; setBackgroundColor(0xFFFFF4E0.toInt()); addView(page) })
+    }
+
+    private fun String.withIcon(res: Int, color: Int = 0xFFFFF4E0.toInt()): CharSequence {
+        val d = getDrawable(res)!!.mutate().apply { setTint(color); setBounds(0, 0, intrinsicWidth, intrinsicHeight) }
+        return SpannableString("   $this").apply { setSpan(ImageSpan(d), 0, 1, 0) }
+    }
+
+    private fun TextView.lead(res: Int) = apply {
+        val d = getDrawable(res)!!.mutate().apply { setTint(ORANGE); setBounds(0, 0, intrinsicWidth, intrinsicHeight) }
+        setCompoundDrawables(d, null, null, null); compoundDrawablePadding = 28
     }
 
     override fun onResume() {
@@ -126,26 +138,35 @@ class MainActivity : Activity() {
         for (i in 0 until all.length()) {
             val h = all.getJSONObject(i)
             val time = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(h.getLong("time")))
-            history.addView(card(TextView(this).apply {
-                val status = h.getString("status")
-                val (badge, color) = when {
-                    status.startsWith("✅") -> " Done " to 0xFF1E8E5A
-                    status.startsWith("⏹") -> " Stopped " to 0xFFB7791F
-                    else -> " Failed " to 0xFFC0392B
-                }
-                text = SpannableString("$badge\n${h.getString("task")}\n$status\n$time").apply {
-                    setSpan(BackgroundColorSpan(color.toInt()), 0, badge.length, 0)
-                }
+            val status = h.getString("status")
+            val (label, color, icon) = when {
+                status.startsWith("✅") -> Triple("Done", 0xFF1E8E5A, R.drawable.ic_check)
+                status.startsWith("⏹") -> Triple("Stopped", 0xFFB7791F, R.drawable.ic_stop)
+                else -> Triple("Failed", 0xFFC0392B, R.drawable.ic_cross)
+            }
+            val log = h.getString("log").replace(Regex("[✅❌⏹] ?"), "")
+            fun line(t: CharSequence, size: Float, tint: Int) = TextView(this).apply {
+                text = t; textSize = size; setTextColor(tint); setPadding(0, 16, 0, 0)
+            }
+            history.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL; setPadding(40, 32, 40, 32)
+                background = GradientDrawable().apply { cornerRadius = 44f; setColor(0xFFF6E2BD.toInt()) }
+                layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = 24 }
+                addView(TextView(context).apply {
+                    text = label.withIcon(icon); textSize = 13f; setTextColor(0xFFFFF4E0.toInt()); setPadding(28, 10, 32, 10)
+                    background = GradientDrawable().apply { cornerRadius = 100f; setColor(color.toInt()) }
+                }, LinearLayout.LayoutParams(-2, -2))
+                addView(line(h.getString("task"), 16f, BROWN).apply { typeface = Typeface.DEFAULT_BOLD })
+                addView(line(status.trimStart('✅', '❌', '⏹', ' '), 14f, BROWN))
+                addView(line(time, 12f, 0xFF9C7B65.toInt()))
                 setOnClickListener {
-                    AlertDialog.Builder(context).setTitle("Steps").setMessage(h.getString("log"))
+                    AlertDialog.Builder(context).setTitle("Steps").setMessage(log)
                         .setPositiveButton("Copy") { _, _ ->
                             getSystemService(ClipboardManager::class.java)
-                                .setPrimaryClip(ClipData.newPlainText("log", h.getString("task") + "\n" + h.getString("log")))
-                        }.setNegativeButton(if (BotService.instance?.busy == true) "Stop task" else "Close") { _, _ ->
-                BotService.instance?.stopTask()
-            }.show()
+                                .setPrimaryClip(ClipData.newPlainText("log", h.getString("task") + "\n" + log))
+                        }.setNegativeButton("Close", null).show()
                 }
-            }))
+            })
         }
     }
 }
@@ -164,7 +185,7 @@ class VoiceActivity : Activity() {
         if (voiceOnly) { if (b == null) listen(true); return }
         val d = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Light_Dialog_Alert)
             .setTitle(if (BotService.instance?.busy == true) "What should I change?" else "What should I do?")
-            .setMessage("Last task:\n" + (BotService.instance?.log ?: "Bot is off").takeLast(400))
+            .setMessage("Last task:\n" + (BotService.instance?.log?.replace(Regex("[✅❌⏹] ?"), "") ?: "Momo is off").takeLast(400))
             .setView(box)
             .setPositiveButton("Run") { _, _ ->
                 val task = input.text.toString().trim()
