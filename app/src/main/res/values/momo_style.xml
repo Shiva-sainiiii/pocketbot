@@ -1,5 +1,5 @@
 <resources>
   <style name="Momo" parent="@android:style/Theme.DeviceDefault.Light.NoActionBar">
-    <item name="android:fontFamily">@font/nunito</item>
+    <item name="android:fontFamily">@font/inter</item>
   </style>
 </resources>

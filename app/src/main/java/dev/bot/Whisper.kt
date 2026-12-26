@@ -50,7 +50,7 @@ fun Activity.whisper(key: String, done: (String?) -> Unit) {
                     out.write(file.readBytes())
                     out.write("\r\n--momo--\r\n".toByteArray())
                 }
-                if (c.responseCode == 200) said = JSONObject(c.inputStream.bufferedReader().readText()).getString("text").trim()
+                if (c.responseCode == 200) said = JSONObject(c.inputStream.bufferedReader().readText()).getString("text").trim().replace(Regex("^\\p{M}+"), "")
                 else problem = "Groq error ${c.responseCode}"
             } catch (e: Exception) { problem = "Groq: ${e.message}" }
             file.delete()

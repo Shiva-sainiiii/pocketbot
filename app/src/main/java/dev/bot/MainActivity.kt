@@ -76,7 +76,7 @@ class MainActivity : Activity() {
         }
         fun button(label: CharSequence, color: Int, radius: Float, act: () -> Unit) = Button(this).apply {
             text = label; isAllCaps = false; textSize = 15f; stateListAnimator = null
-            typeface = Typeface.create(resources.getFont(R.font.nunito), Typeface.BOLD)
+            typeface = Typeface.create(resources.getFont(R.font.inter), Typeface.BOLD)
             setTextColor(0xFFFFF4E0.toInt()); setPadding(32, 40, 32, 40)
             background = GradientDrawable().apply { cornerRadius = radius; setColor(color) }
             setOnClickListener { act() }
@@ -92,7 +92,7 @@ class MainActivity : Activity() {
             e.setSingleLine(); if (secret) e.inputType = 129
             addView(card(e).lead(icon))
             if (secret) addView(CheckBox(context).apply {
-                text = "👁 Show key"; setTextColor(BROWN)
+                text = "Show key"; setTextColor(BROWN)
                 setOnCheckedChangeListener { _, on -> e.inputType = if (on) 145 else 129; e.setSelection(e.text.length) }
             })
         }
@@ -105,7 +105,7 @@ class MainActivity : Activity() {
         }
         fun heading(t: CharSequence, size: Float) = TextView(this).apply {
             text = t; textSize = size; setTextColor(BROWN); setPadding(8, 32, 0, 24)
-            typeface = Typeface.create(resources.getFont(R.font.nunito), Typeface.BOLD)
+            typeface = Typeface.create(resources.getFont(R.font.inter), Typeface.BOLD)
         }
         val start = button("Start Momo".withIcon(R.drawable.ic_play), ORANGE, 100f) {
             val running = BotService.instance
@@ -134,7 +134,7 @@ class MainActivity : Activity() {
             addView(heading("Personality", 20f))
             addView(toggle("Voice only: tap, speak, go", "voiceOnly", false))
             addView(toggle("Sounds and chatter", "sound", true))
-            addView(outline(Button(context).apply { text = "✨ Make cute voice"; setOnClickListener { momo { it.makeVoice() } } }),
+            addView(outline(Button(context).apply { text = "Make cute voice"; setOnClickListener { momo { it.makeVoice() } } }),
                 LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = 24 })
             addView(card(usage))
             addView(heading("History".withIcon(R.drawable.ic_chart, BROWN), 20f))
@@ -184,7 +184,7 @@ class MainActivity : Activity() {
         if (calls.optString("day") == today) for (k in calls.keys()) if (k != "day") {
             if (k.endsWith("-tts")) voice += calls.getInt(k) else chat += calls.getInt(k)
         }
-        usage.text = "📊 Today: ${voice + chat}  |  🔊 Voice: $voice  |  💬 Chat: $chat"
+        usage.text = "Today: ${voice + chat}   ·   Voice: $voice   ·   Chat: $chat"
         history.removeAllViews()
         val all = JSONArray(prefs.getString("history", "[]"))
         for (i in 0 until all.length()) {
@@ -208,7 +208,7 @@ class MainActivity : Activity() {
                     text = label; textSize = 12f; setTextColor(BROWN); setPadding(24, 6, 24, 6)
                     background = GradientDrawable().apply { cornerRadius = 100f; setColor((color.toInt() and 0x00FFFFFF) or 0x33000000) }
                 }, LinearLayout.LayoutParams(-2, -2).apply { gravity = android.view.Gravity.END })
-                val title = line(h.getString("task"), 16f, BROWN).apply { typeface = Typeface.DEFAULT_BOLD; maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END }
+                val title = line(h.getString("task"), 16f, BROWN).apply { typeface = Typeface.create(resources.getFont(R.font.inter), Typeface.BOLD); maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END }
                 val answer = line(status.trimStart('✅', '❌', '⏹', ' '), 14f, 0xFF757575.toInt()).apply { maxLines = 3; ellipsize = android.text.TextUtils.TruncateAt.END }
                 addView(title); addView(answer)
                 addView(line(time, 12f, 0xFF9C7B65.toInt()))

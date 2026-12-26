@@ -40,19 +40,14 @@ class BotService : AccessibilityService() {
     fun stopTask() { stop = true }
 
     // cached clips, all in the same Gemini voice
-    // every spoken line goes through talk(): Leda voice, then the phone's voice so Momo is never silent
-    private var phone: android.speech.tts.TextToSpeech? = null
+    // every spoken line goes through talk(): Leda voice, then a saved Leda clip
     @Volatile private var turn = 0
-
-    private fun phoneSay(line: String) {
-        phone?.speak(line, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "momo")
-    }
 
     private fun talk(text: String, fallback: Int) {
         if (!soundOn()) return
         val mine = ++turn
         fetching = text.isNotEmpty()
-        if (text.isEmpty()) { ui.post { if (mine == turn && !play(fallback)) phoneSay(spoken[fallback]) }; return }
+        if (text.isEmpty()) { ui.post { if (mine == turn) play(fallback) }; return }
         Thread {
             val audio = try {
                 val mood = if (fallback == 9) ", a little sad and apologetic" else ", very happy and excited, giggling at jokes"
@@ -61,7 +56,7 @@ class BotService : AccessibilityService() {
             ui.post {
                 if (mine == turn) {
                     fetching = false
-                    if (audio == null) phoneSay(text) else {
+                    if (audio == null) play(fallback) else {
                         val f = java.io.File(filesDir, "reply.wav"); f.writeBytes(audio)
                         player?.release()
                         player = android.media.MediaPlayer().apply { setDataSource(f.path); prepare(); start() }
@@ -80,7 +75,7 @@ class BotService : AccessibilityService() {
     private fun followUp(tries: Int = 0) {
         ui.postDelayed({
             if (!running && !stop) {
-                if ((fetching || player?.isPlaying == true || phone?.isSpeaking == true) && tries < 40) followUp(tries + 1)
+                if ((fetching || player?.isPlaying == true) && tries < 40) followUp(tries + 1)
                 else startActivity(Intent(this, VoiceActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             }
         }, 1000)
@@ -202,9 +197,6 @@ class BotService : AccessibilityService() {
 
     override fun onServiceConnected() {
         instance = this
-        phone = android.speech.tts.TextToSpeech(this) {
-            if (it == android.speech.tts.TextToSpeech.SUCCESS) phone?.language = java.util.Locale("hi", "IN")
-        }
         bot = ImageView(this).apply { setImageResource(R.drawable.ic_bot); background = Blob(); setPadding(16, 16, 16, 16) }
         val lp = params(150, 150).apply { gravity = Gravity.TOP or Gravity.START; x = prefs().getInt("bx", 0); y = prefs().getInt("by", 500) }
         var x0 = 0f; var y0 = 0f; var px = 0; var py = 0; var moved = false
@@ -565,5 +557,5 @@ sleep: only if the user asks you to close, hide or go to sleep. open: text is th
 
     override fun onAccessibilityEvent(e: AccessibilityEvent?) {}
     override fun onInterrupt() {}
-    override fun onUnbind(i: Intent?): Boolean { stop = true; instance = null; player?.release(); phone?.shutdown(); bubble?.let { wm.removeView(it) }; unregisterReceiver(screenWatch); ui.removeCallbacksAndMessages(null); wm.removeView(bot); return false }
+    override fun onUnbind(i: Intent?): Boolean { stop = true; instance = null; player?.release(); bubble?.let { wm.removeView(it) }; unregisterReceiver(screenWatch); ui.removeCallbacksAndMessages(null); wm.removeView(bot); return false }
 }
