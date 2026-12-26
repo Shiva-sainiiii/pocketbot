@@ -4,7 +4,7 @@
     <action android:name="android.intent.action.MAIN"/>
     <category android:name="android.intent.category.LAUNCHER"/>
   </intent></queries>
-  <application android:label="PocketBot" android:icon="@drawable/ic_bot" android:allowBackup="false"
+  <application android:label="Momo" android:icon="@drawable/ic_bot" android:allowBackup="false"
       android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
     <activity android:name=".MainActivity" android:exported="true">
       <intent-filter>

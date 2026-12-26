@@ -41,8 +41,12 @@ class MainActivity : Activity() {
         history = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; setPadding(48, 48, 48, 48)
-            addView(TextView(context).apply { text = "PocketBot"; textSize = 30f; setTextColor(Color.WHITE); setPadding(0, 0, 0, 40) })
+            addView(TextView(context).apply { text = "Momo"; textSize = 30f; setTextColor(Color.WHITE); setPadding(0, 0, 0, 40) })
             addView(card(key)); addView(card(model)); addView(card(save))
+            addView(card(Button(context).apply {
+                text = "Stop Momo completely"; isAllCaps = false
+                setOnClickListener { BotService.instance?.shutdown() }
+            }))
             addView(TextView(context).apply { text = "History"; textSize = 20f; setTextColor(Color.WHITE); setPadding(0, 24, 0, 24) })
             addView(history)
         }
