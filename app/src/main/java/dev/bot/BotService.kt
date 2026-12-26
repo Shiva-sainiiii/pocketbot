@@ -26,7 +26,8 @@ class BotService : AccessibilityService() {
         val n = if (who.isEmpty()) "" else " $who"
         return listOf("ओए$n! कोई काम दो ना", "मैं बोर हो रहा हूँ$n", "प्स्स्ट$n... मैं यहीं हूँ", "आज मोमोज़ खिलाओगे$n?",
             "फ़ोन रख भी दो थोड़ा", "हीही, मैंने कुछ नहीं किया", "पानी पिया आपने?", "चलो कुछ मस्ती करें",
-            "हो गया$n!", "काम पूरा नहीं हुआ$n", "आपकी इजाज़त चाहिए", "ठीक है, बदल देता हूँ")
+            "हो गया$n!", "काम पूरा नहीं हुआ$n", "आपकी इजाज़त चाहिए", "ठीक है, बदल देता हूँ",
+            "समझ गई$n, अभी करती हूँ", "मिल गया, खोल रही हूँ")
     }
 
     private var hidden = false
@@ -39,24 +40,35 @@ class BotService : AccessibilityService() {
     fun stopTask() { stop = true }
 
     // cached clips, all in the same Gemini voice
-    private fun speak(i: Int) { if (soundOn()) ui.post { play(i) } }
+    // every spoken line goes through talk(): Leda voice, then the phone's voice so Momo is never silent
+    private var phone: android.speech.tts.TextToSpeech? = null
+    @Volatile private var turn = 0
 
-    private fun speakResult(text: String, fallback: Int) {
+    private fun phoneSay(line: String) {
+        phone?.speak(line, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "momo")
+    }
+
+    private fun talk(text: String, fallback: Int) {
         if (!soundOn()) return
-        if (text.isEmpty()) { speak(fallback); return }
+        val mine = ++turn
+        if (text.isEmpty()) { ui.post { if (mine == turn && !play(fallback)) phoneSay(spoken[fallback]) }; return }
         Thread {
-            try {
-                val audio = tts("gemini-3.8-flash-lite-tts", text, 0) ?: tts("gemini-3.8-flash-tts", text, 0)
-                if (audio == null) speak(fallback) else {
-                    val f = java.io.File(filesDir, "reply.wav"); f.writeBytes(audio)
-                    ui.post {
+            val audio = try {
+                tts("gemini-3.8-flash-lite-tts", text, 0) ?: tts("gemini-3.8-flash-tts", text, 0)
+            } catch (e: Exception) { null }
+            ui.post {
+                if (mine == turn) {
+                    if (audio == null) phoneSay(text) else {
+                        val f = java.io.File(filesDir, "reply.wav"); f.writeBytes(audio)
                         player?.release()
                         player = android.media.MediaPlayer().apply { setDataSource(f.path); prepare(); start() }
                     }
                 }
-            } catch (e: Exception) { speak(fallback) }
+            }
         }.start()
     }
+
+    private fun speak(i: Int) = talk("", i)
 
     @Volatile private var making = false
     private var player: android.media.MediaPlayer? = null
@@ -129,6 +141,9 @@ class BotService : AccessibilityService() {
 
     override fun onServiceConnected() {
         instance = this
+        phone = android.speech.tts.TextToSpeech(this) {
+            if (it == android.speech.tts.TextToSpeech.SUCCESS) phone?.language = java.util.Locale("hi", "IN")
+        }
         bot = ImageView(this).apply { setImageResource(R.drawable.ic_bot); background = Blob(); setPadding(16, 16, 16, 16) }
         val lp = params(150, 150).apply { gravity = Gravity.TOP or Gravity.START; y = 500 }
         var x0 = 0f; var y0 = 0f; var px = 0; var py = 0; var moved = false
@@ -184,10 +199,10 @@ class BotService : AccessibilityService() {
     private fun track(s: String, last: Boolean = false) {
         log = if (log.isEmpty()) s else "$log\n$s"
         if (last) {
-            save(s)
+            save(if (reply.isEmpty()) s else "${s.take(1)} $reply")
             val good = s.startsWith("✅")
             beep(if (good) android.media.ToneGenerator.TONE_PROP_ACK else android.media.ToneGenerator.TONE_PROP_NACK)
-            speakResult(reply, if (good) 8 else 9)
+            talk(reply, if (good) 8 else 9)
             ui.post { bot.setImageResource(if (good) R.drawable.ic_happy else R.drawable.ic_sad) }
         }
         ui.post {
@@ -308,6 +323,7 @@ class BotService : AccessibilityService() {
         changes = ""; reply = ""
         running = true; stop = false; pick = 0; bot.setImageResource(R.drawable.ic_busy); current = task; log = ""
         track("Task: $task"); beep(android.media.ToneGenerator.TONE_PROP_BEEP)
+        speak(12)
         Thread {
             try { loop(task) } catch (e: Exception) { track("❌ Error: ${e.message}", true) }
             if (stop) track("⏹ Stopped by you", true)
@@ -399,7 +415,7 @@ sleep: only if the user asks you to close, hide or go to sleep. open: text is th
             val before = snap()
             val ok = when (act) {
                 "wait" -> true
-                "open" -> open(text)
+                "open" -> open(text).also { if (it) speak(13) }
                 "tap" -> generateSequence(node) { it.parent }.firstOrNull { it.isClickable }
                     ?.performAction(Node.ACTION_CLICK) ?: false
                 "type" -> node?.performAction(Node.ACTION_SET_TEXT, Bundle().apply {
@@ -477,5 +493,5 @@ sleep: only if the user asks you to close, hide or go to sleep. open: text is th
 
     override fun onAccessibilityEvent(e: AccessibilityEvent?) {}
     override fun onInterrupt() {}
-    override fun onUnbind(i: Intent?): Boolean { stop = true; instance = null; player?.release(); bubble?.let { wm.removeView(it) }; unregisterReceiver(screenWatch); ui.removeCallbacksAndMessages(null); wm.removeView(bot); return false }
+    override fun onUnbind(i: Intent?): Boolean { stop = true; instance = null; player?.release(); phone?.shutdown(); bubble?.let { wm.removeView(it) }; unregisterReceiver(screenWatch); ui.removeCallbacksAndMessages(null); wm.removeView(bot); return false }
 }

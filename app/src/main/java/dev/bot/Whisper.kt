@@ -62,7 +62,8 @@ fun Activity.whisper(key: String, done: (String?) -> Unit) {
         }.start()
     }
     dialog = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Light_Dialog_Alert)
-        .setTitle("Listening...")
+        .setTitle("Boliye, main sun rahi hoon...")
+        .setNegativeButton("Stop") { _, _ -> end(false) }
         .setPositiveButton("Done", null)
         .setOnCancelListener { end(false) }
         .show()
@@ -71,7 +72,7 @@ fun Activity.whisper(key: String, done: (String?) -> Unit) {
         ui.postDelayed({
             ticks++
             if (rec.maxAmplitude > 1800) { heard = true; quiet = 0 } else quiet++
-            if ((heard && quiet >= 8) || ticks >= 75) end(heard)
+            if ((heard && quiet >= 10) || ticks >= 75) end(heard)
             else if (!heard && ticks >= 30) end(false)
             else watch()
         }, 200)

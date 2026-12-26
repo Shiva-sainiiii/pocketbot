@@ -19,8 +19,8 @@ import org.json.JSONArray
 import java.text.DateFormat
 import java.util.Date
 
-private const val BROWN = 0xFF4A2C1A.toInt()
-private const val ORANGE = 0xFFE8702A.toInt()
+private const val BROWN = 0xFF3E2723.toInt()
+private const val ORANGE = 0xFFFF6B1A.toInt()
 
 class MainActivity : Activity() {
     private val prefs by lazy { getSharedPreferences("bot", MODE_PRIVATE) }
@@ -34,7 +34,7 @@ class MainActivity : Activity() {
 
     private fun card(v: TextView) = v.apply {
         setTextColor(BROWN); setHintTextColor(0xFF9C7B65.toInt()); textSize = 15f; setPadding(40, 32, 40, 32)
-        background = GradientDrawable().apply { cornerRadius = 36f; setColor(0xFFF6E2BD.toInt()) }
+        background = GradientDrawable().apply { cornerRadius = 36f; setColor(Color.WHITE) }
         layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = 24 }
     }
 
@@ -51,7 +51,7 @@ class MainActivity : Activity() {
             }
         }
         fun toggle(label: String, name: String, start: Boolean) = card(Switch(this).apply {
-            text = label; isChecked = prefs.getBoolean(name, start)
+            text = if (name == "voiceOnly") "$label\nType karne ki zarurat nahi" else label; isChecked = prefs.getBoolean(name, start)
             thumbTintList = android.content.res.ColorStateList.valueOf(ORANGE)
             trackTintList = android.content.res.ColorStateList.valueOf(BROWN)
             setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean(name, on).apply() }
@@ -86,6 +86,20 @@ class MainActivity : Activity() {
             addView(b, LinearLayout.LayoutParams(0, -1, 1f).apply { leftMargin = 12 })
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = 24 }
         }
+        fun field(label: String, e: EditText, icon: Int, secret: Boolean = false) = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(TextView(context).apply { text = label; textSize = 13f; setTextColor(BROWN); setPadding(8, 0, 0, 8) })
+            e.setSingleLine(); if (secret) e.inputType = 129
+            addView(card(e).lead(icon))
+            if (secret) addView(CheckBox(context).apply {
+                text = "👁 Show key"; setTextColor(BROWN)
+                setOnCheckedChangeListener { _, on -> e.inputType = if (on) 145 else 129; e.setSelection(e.text.length) }
+            })
+        }
+        fun outline(b: Button) = b.apply {
+            isAllCaps = false; stateListAnimator = null; setTextColor(BROWN)
+            background = GradientDrawable().apply { cornerRadius = 100f; setColor(Color.WHITE); setStroke(3, BROWN) }
+        }
         fun momo(act: (BotService) -> Unit) {
             BotService.instance?.let(act) ?: Toast.makeText(this, "Start Momo first", Toast.LENGTH_SHORT).show()
         }
@@ -101,27 +115,29 @@ class MainActivity : Activity() {
             }
         }
         val page = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; setPadding(48, 48, 48, 48)
+            orientation = LinearLayout.VERTICAL; setPadding(48, 48, 48, (100 * resources.displayMetrics.density).toInt())
             addView(heading("Momo", 38f))
-            addView(row(start, button("Sleep fully".withIcon(R.drawable.ic_moon), BROWN, 100f) { BotService.instance?.shutdown() }))
+            addView(row(start, button("Sleep fully".withIcon(R.drawable.ic_moon), BROWN, 100f) {
+                AlertDialog.Builder(this@MainActivity).setTitle("Momo ko sula du?")
+                    .setPositiveButton("Yes, Sleep") { _, _ -> BotService.instance?.shutdown() }
+                    .setNegativeButton("Cancel", null).show()
+            }))
             addView(heading("Setup", 20f))
-            addView(card(name).lead(R.drawable.ic_user)); addView(card(key).lead(R.drawable.ic_key)); addView(card(model).lead(R.drawable.ic_chip)); addView(card(groq).lead(R.drawable.ic_mic))
-            addView(save.apply {
-                isAllCaps = false; stateListAnimator = null; setTextColor(0xFFFFF4E0.toInt())
-                background = GradientDrawable().apply { cornerRadius = 28f; setColor(ORANGE) }
-            })
+            addView(field("Your Name", name, R.drawable.ic_user)); addView(field("Gemini API Key", key, R.drawable.ic_key, true))
+            addView(field("Groq API Key (for Voice)", groq, R.drawable.ic_mic, true)); addView(field("AI Model", model, R.drawable.ic_chip))
+            addView(outline(save))
             addView(heading("Personality", 20f))
             addView(toggle("Voice only: tap, speak, go", "voiceOnly", false))
             addView(toggle("Sounds and chatter", "sound", true))
-            addView(button("Make cute voice".withIcon(R.drawable.ic_voice), ORANGE, 56f) { momo { it.makeVoice() } })
-            (getChildAt(childCount - 1).layoutParams as LinearLayout.LayoutParams).bottomMargin = 24
+            addView(outline(Button(context).apply { text = "✨ Make cute voice"; setOnClickListener { momo { it.makeVoice() } } }),
+                LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = 24 })
             addView(card(usage))
             addView(heading("History".withIcon(R.drawable.ic_chart, BROWN), 20f))
             addView(history)
         }
-        save.text = "Save and turn on Momo".withIcon(R.drawable.ic_check)
+        save.text = "Save and turn on Momo"
         window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
-        setContentView(ScrollView(this).apply { fitsSystemWindows = true; setBackgroundColor(0xFFFFF4E0.toInt()); addView(page) })
+        setContentView(ScrollView(this).apply { fitsSystemWindows = true; setBackgroundColor(0xFFFFF8E7.toInt()); addView(page) })
     }
 
     private fun String.withIcon(res: Int, color: Int = 0xFFFFF4E0.toInt()): CharSequence {
@@ -138,9 +154,11 @@ class MainActivity : Activity() {
         super.onResume()
         val calls = org.json.JSONObject(prefs.getString("calls", "{}")!!)
         val today = java.time.LocalDate.now(java.time.ZoneId.of("America/Los_Angeles")).toString()
-        val rows = if (calls.optString("day") != today) "" else calls.keys().asSequence().filter { it != "day" }
-            .joinToString("\n") { "$it: ${calls.getInt(it)}" }
-        usage.text = "API calls today\n" + rows.ifEmpty { "None yet" }
+        var voice = 0; var chat = 0
+        if (calls.optString("day") == today) for (k in calls.keys()) if (k != "day") {
+            if (k.endsWith("-tts")) voice += calls.getInt(k) else chat += calls.getInt(k)
+        }
+        usage.text = "📊 Today: ${voice + chat}  |  🔊 Voice: $voice  |  💬 Chat: $chat"
         history.removeAllViews()
         val all = JSONArray(prefs.getString("history", "[]"))
         for (i in 0 until all.length()) {
@@ -158,18 +176,19 @@ class MainActivity : Activity() {
             }
             history.addView(LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL; setPadding(40, 32, 40, 32)
-                background = GradientDrawable().apply { cornerRadius = 44f; setColor(0xFFF6E2BD.toInt()) }
+                background = GradientDrawable().apply { cornerRadius = 20 * resources.displayMetrics.density; setColor(Color.WHITE) }
                 layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = 24 }
                 addView(TextView(context).apply {
-                    text = label.withIcon(icon); textSize = 13f; setTextColor(0xFFFFF4E0.toInt()); setPadding(28, 10, 32, 10)
-                    background = GradientDrawable().apply { cornerRadius = 100f; setColor(color.toInt()) }
-                }, LinearLayout.LayoutParams(-2, -2))
-                addView(line(h.getString("task"), 16f, BROWN).apply { typeface = Typeface.DEFAULT_BOLD })
-                addView(line(status.trimStart('✅', '❌', '⏹', ' '), 14f, BROWN))
+                    text = label; textSize = 12f; setTextColor(BROWN); setPadding(24, 6, 24, 6)
+                    background = GradientDrawable().apply { cornerRadius = 100f; setColor((color.toInt() and 0x00FFFFFF) or 0x33000000) }
+                }, LinearLayout.LayoutParams(-2, -2).apply { gravity = android.view.Gravity.END })
+                val title = line(h.getString("task"), 16f, BROWN).apply { typeface = Typeface.DEFAULT_BOLD; maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END }
+                val answer = line(status.trimStart('✅', '❌', '⏹', ' '), 14f, 0xFF757575.toInt()).apply { maxLines = 3; ellipsize = android.text.TextUtils.TruncateAt.END }
+                addView(title); addView(answer)
                 addView(line(time, 12f, 0xFF9C7B65.toInt()))
                 setOnClickListener {
-                    AlertDialog.Builder(context).setTitle("Steps").setMessage(log)
-                        .setPositiveButton("Copy") { _, _ ->
+                    AlertDialog.Builder(context).setTitle(h.getString("task")).setMessage(status.trimStart('✅', '❌', '⏹', ' '))
+                        .setPositiveButton("Copy log") { _, _ ->
                             getSystemService(ClipboardManager::class.java)
                                 .setPrimaryClip(ClipData.newPlainText("log", h.getString("task") + "\n" + log))
                         }.setNegativeButton("Close", null).show()
@@ -187,13 +206,18 @@ class VoiceActivity : Activity() {
         val voiceOnly = getSharedPreferences("bot", MODE_PRIVATE).getBoolean("voiceOnly", false)
         input = EditText(this).apply {
             hint = "Type a task"; setTextColor(BROWN); setHintTextColor(0xFF9C7B65.toInt()); setPadding(40, 32, 40, 32)
-            background = GradientDrawable().apply { cornerRadius = 36f; setColor(0xFFF6E2BD.toInt()) }
+            background = GradientDrawable().apply { cornerRadius = 36f; setColor(Color.WHITE); setStroke(3, BROWN) }
         }
         val box = FrameLayout(this).apply { setPadding(48, 24, 48, 0); addView(input) }
         if (voiceOnly) { if (b == null) listen(true); return }
+        val past = JSONArray(getSharedPreferences("bot", MODE_PRIVATE).getString("history", "[]"))
+        val last = past.optJSONObject(0)
+        val state = last?.getString("status") ?: ""
+        val lastLine = if (last == null) "No task yet" else "Last task: ${last.getString("task")} - " +
+            (if (state.startsWith("✅")) "Done" else if (state.startsWith("⏹")) "Stopped" else "Failed")
         val d = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Light_Dialog_Alert)
             .setTitle(if (BotService.instance?.busy == true) "What should I change?" else "What should I do?")
-            .setMessage("Last task:\n" + (BotService.instance?.log?.replace(Regex("[✅❌⏹] ?"), "") ?: "Momo is off").takeLast(400))
+            .setMessage(lastLine)
             .setView(box)
             .setPositiveButton("Run") { _, _ ->
                 val task = input.text.toString().trim()
@@ -202,9 +226,15 @@ class VoiceActivity : Activity() {
             .setNeutralButton("Speak", null)
             .setNegativeButton("Close", null)
             .setOnDismissListener { finish() }
-            .show()
+            .create()
+        if (last != null) box.addView(Button(this).apply {
+            text = "↻ Retry last task"; isAllCaps = false
+            setOnClickListener { BotService.instance?.run(last.getString("task")); d.dismiss() }
+        }, FrameLayout.LayoutParams(-1, -2).apply { topMargin = 180 })
+        d.show()
         d.window?.setBackgroundDrawable(GradientDrawable().apply { cornerRadius = 48f; setColor(0xFFFFF4E0.toInt()) })
         for (i in listOf(AlertDialog.BUTTON_POSITIVE, AlertDialog.BUTTON_NEGATIVE)) d.getButton(i).setTextColor(BROWN)
+        d.getButton(AlertDialog.BUTTON_POSITIVE).apply { solid() }
         d.getButton(AlertDialog.BUTTON_NEUTRAL).apply {
             solid(); setCompoundDrawablesWithIntrinsicBounds(0, 0, 0, 0)
             val mic = getDrawable(R.drawable.ic_mic)!!.apply { setBounds(0, 0, 56, 56) }
