@@ -7,6 +7,7 @@ import android.provider.Settings
 import android.speech.RecognizerIntent
 import android.widget.*
 import android.content.ClipData
+import android.view.View
 import android.text.SpannableString
 import android.text.style.BackgroundColorSpan
 import android.content.ClipboardManager
@@ -16,13 +17,22 @@ import org.json.JSONArray
 import java.text.DateFormat
 import java.util.Date
 
+private const val BROWN = 0xFF4A2C1A.toInt()
+private const val ORANGE = 0xFFE8702A.toInt()
+
 class MainActivity : Activity() {
     private val prefs by lazy { getSharedPreferences("bot", MODE_PRIVATE) }
     private lateinit var history: LinearLayout
+    private lateinit var usage: TextView
+
+    private fun View.solid() {
+        background = GradientDrawable().apply { cornerRadius = 36f; setColor(ORANGE) }
+        (this as TextView).setTextColor(0xFFFFF4E0.toInt())
+    }
 
     private fun card(v: TextView) = v.apply {
-        setTextColor(Color.WHITE); setHintTextColor(Color.GRAY); textSize = 15f; setPadding(40, 32, 40, 32)
-        background = GradientDrawable().apply { cornerRadius = 36f; setColor(0xFF221B3A.toInt()) }
+        setTextColor(BROWN); setHintTextColor(0xFF9C7B65.toInt()); textSize = 15f; setPadding(40, 32, 40, 32)
+        background = GradientDrawable().apply { cornerRadius = 36f; setColor(0xFFF6E2BD.toInt()) }
         layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = 24 }
     }
 
@@ -31,31 +41,55 @@ class MainActivity : Activity() {
         val key = EditText(this).apply { hint = "Gemini API key"; inputType = 129; setText(prefs.getString("key", "")) }
         val model = EditText(this).apply { hint = "Model IDs, separated by commas"; setText(prefs.getString("model", "gemini-3.1-flash-lite")) }
         val save = Button(this).apply {
-            text = "Save and turn on bot"; isAllCaps = false
+            text = "Save and turn on Momo"; isAllCaps = false
             setOnClickListener {
                 prefs.edit().putString("key", key.text.toString().trim())
                     .putString("model", model.text.toString()).apply()
                 startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
             }
         }
+        fun toggle(label: String, name: String, start: Boolean) = card(Switch(this).apply {
+            text = label; isChecked = prefs.getBoolean(name, start)
+            setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean(name, on).apply() }
+        })
+        usage = TextView(this)
         history = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; setPadding(48, 48, 48, 48)
-            addView(TextView(context).apply { text = "Momo"; textSize = 30f; setTextColor(Color.WHITE); setPadding(0, 0, 0, 40) })
-            addView(card(key)); addView(card(model)); addView(card(save))
+            addView(TextView(context).apply { text = "Momo"; textSize = 30f; setTextColor(BROWN); setPadding(0, 0, 0, 40) })
+            addView(card(key)); addView(card(model))
+            addView(card(save).apply { solid() })
+            addView(toggle("Voice only: tap, speak, task starts", "voiceOnly", false))
+            addView(toggle("Sounds and Momo's chatter", "sound", true))
+            addView(card(usage))
+            addView(card(Button(context).apply {
+                text = "Start Momo"; isAllCaps = false
+                setOnClickListener {
+                    val running = BotService.instance
+                    if (running != null) running.show()
+                    else {
+                        Toast.makeText(context, "Open Downloaded apps, then turn Momo on", Toast.LENGTH_LONG).show()
+                        startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                    }
+                }
+            }).apply { solid() })
             addView(card(Button(context).apply {
                 text = "Stop Momo completely"; isAllCaps = false
                 setOnClickListener { BotService.instance?.shutdown() }
-            }))
-            addView(TextView(context).apply { text = "History"; textSize = 20f; setTextColor(Color.WHITE); setPadding(0, 24, 0, 24) })
+            }).apply { solid() })
+            addView(TextView(context).apply { text = "History"; textSize = 20f; setTextColor(BROWN); setPadding(0, 24, 0, 24) })
             addView(history)
         }
-        setContentView(ScrollView(this).apply { fitsSystemWindows = true; setBackgroundColor(0xFF12101F.toInt()); addView(page) })
+        setContentView(ScrollView(this).apply { fitsSystemWindows = true; setBackgroundColor(0xFFFFF4E0.toInt()); addView(page) })
     }
 
     override fun onResume() {
         super.onResume()
-        BotService.instance?.show()
+        val calls = org.json.JSONObject(prefs.getString("calls", "{}")!!)
+        val today = java.time.LocalDate.now(java.time.ZoneId.of("America/Los_Angeles")).toString()
+        val rows = if (calls.optString("day") != today) "" else calls.keys().asSequence().filter { it != "day" }
+            .joinToString("\n") { "$it: ${calls.getInt(it)}" }
+        usage.text = "API calls today\n" + rows.ifEmpty { "None yet" }
         history.removeAllViews()
         val all = JSONArray(prefs.getString("history", "[]"))
         for (i in 0 until all.length()) {
@@ -87,12 +121,14 @@ class VoiceActivity : Activity() {
     private lateinit var input: EditText
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
+        val voiceOnly = getSharedPreferences("bot", MODE_PRIVATE).getBoolean("voiceOnly", false)
         input = EditText(this).apply {
-            hint = "Type a task"; setTextColor(Color.WHITE); setHintTextColor(Color.GRAY); setPadding(40, 32, 40, 32)
-            background = GradientDrawable().apply { cornerRadius = 36f; setColor(0xFF2D2450.toInt()); setStroke(3, 0xFF6C4CF1.toInt()) }
+            hint = "Type a task"; setTextColor(BROWN); setHintTextColor(0xFF9C7B65.toInt()); setPadding(40, 32, 40, 32)
+            background = GradientDrawable().apply { cornerRadius = 36f; setColor(0xFFF6E2BD.toInt()) }
         }
         val box = FrameLayout(this).apply { setPadding(48, 24, 48, 0); addView(input) }
-        val d = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+        if (voiceOnly) { if (b == null) listen(true); return }
+        val d = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Light_Dialog_Alert)
             .setTitle("What should I do?")
             .setMessage("Last task:\n" + (BotService.instance?.log ?: "Bot is off").takeLast(400))
             .setView(box)
@@ -100,21 +136,38 @@ class VoiceActivity : Activity() {
                 val task = input.text.toString().trim()
                 if (task.isNotEmpty()) BotService.instance?.run(task)
             }
-            .setNeutralButton("🎤 Speak", null)
+            .setNeutralButton("Speak", null)
             .setNegativeButton("Close", null)
             .setOnDismissListener { finish() }
             .show()
-        d.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
-            try {
-                startActivityForResult(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN"), 1)
-            } catch (e: Exception) {
-                Toast.makeText(this, "Voice input not available", Toast.LENGTH_LONG).show()
-            }
+        d.window?.setBackgroundDrawable(GradientDrawable().apply { cornerRadius = 48f; setColor(0xFFFFF4E0.toInt()) })
+        for (i in listOf(AlertDialog.BUTTON_POSITIVE, AlertDialog.BUTTON_NEGATIVE)) d.getButton(i).setTextColor(BROWN)
+        d.getButton(AlertDialog.BUTTON_NEUTRAL).apply {
+            solid(); setCompoundDrawablesWithIntrinsicBounds(0, 0, 0, 0)
+            val mic = getDrawable(R.drawable.ic_mic)!!.apply { setBounds(0, 0, 56, 56) }
+            setCompoundDrawables(mic, null, null, null)
+            setOnClickListener { listen(false) }
+        }
+    }
+
+    private fun View.solid() {
+        background = GradientDrawable().apply { cornerRadius = 36f; setColor(ORANGE) }
+        (this as TextView).setTextColor(0xFFFFF4E0.toInt())
+    }
+
+    private fun listen(direct: Boolean) {
+        try {
+            startActivityForResult(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN"), if (direct) 2 else 1)
+        } catch (e: Exception) {
+            Toast.makeText(this, "Voice input not available", Toast.LENGTH_LONG).show()
+            if (direct) finish()
         }
     }
     override fun onActivityResult(req: Int, res: Int, data: Intent?) {
-        data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let { input.setText(it) }
+        val said = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
+        if (req == 2) { finish(); if (said != null) BotService.instance?.run(said) }
+        else if (said != null) input.setText(said)
     }
 }

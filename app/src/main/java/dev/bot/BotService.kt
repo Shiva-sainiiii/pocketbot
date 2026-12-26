@@ -20,6 +20,12 @@ class BotService : AccessibilityService() {
     private val ui = Handler(Looper.getMainLooper())
     private val wm by lazy { getSystemService(WINDOW_SERVICE) as WindowManager }
     private lateinit var bot: ImageView
+    private lateinit var botLp: WindowManager.LayoutParams
+    private var tts: android.speech.tts.TextToSpeech? = null
+    private var bubble: TextView? = null
+    private var hidden = false
+    private val lines = listOf("Oye! Koi kaam do na", "Main bore ho raha hoon", "Pssst... main yahin hoon", "Aaj momos khilaoge?",
+        "Phone rakh bhi do thoda", "Hehe, maine kuch nahi kiya", "Paani piya aapne?", "Chalo kuch masti karein")
     private var bin: ImageView? = null
     private var status: TextView? = null
     @Volatile var log = "No task yet"
@@ -44,7 +50,7 @@ class BotService : AccessibilityService() {
                     val m = resources.displayMetrics
                     val drop = e.rawY > m.heightPixels - 450 && Math.abs(e.rawX - m.widthPixels / 2) < 250
                     hideBin()
-                    if (drop) { say("Momo is off"); shutdown() }
+                    if (drop) { stop = true; hidden = true; bot.visibility = View.GONE; say("Momo is hidden. Open the app and tap Start Momo") }
                 } else {
                     if (running) { stop = true; say("Stopping") }
                     else startActivity(Intent(this, VoiceActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -53,6 +59,9 @@ class BotService : AccessibilityService() {
             true
         }
         wm.addView(bot, lp)
+        botLp = lp
+        tts = android.speech.tts.TextToSpeech(this) { tts?.language = java.util.Locale("hi", "IN"); tts?.setPitch(1.6f) }
+        chatter()
         blink()
         registerReceiver(screenWatch, android.content.IntentFilter(Intent.ACTION_SCREEN_OFF).apply { addAction(Intent.ACTION_USER_PRESENT) })
     }
@@ -60,8 +69,9 @@ class BotService : AccessibilityService() {
     private fun blink() {
         ui.postDelayed({
             if (!running) {
-                bot.setImageResource(R.drawable.ic_blink)
-                ui.postDelayed({ if (!running) bot.setImageResource(R.drawable.ic_bot) }, 160)
+                val face = listOf(R.drawable.ic_blink, R.drawable.ic_blink, R.drawable.ic_blink, R.drawable.ic_wink, R.drawable.ic_happy).random()
+                bot.setImageResource(face)
+                ui.postDelayed({ if (!running) bot.setImageResource(R.drawable.ic_bot) }, if (face == R.drawable.ic_blink) 160L else 900L)
             }
             blink()
         }, (2000L..4500L).random())
@@ -69,7 +79,7 @@ class BotService : AccessibilityService() {
             .withEndAction { bot.animate().scaleX(1f).scaleY(1f).setDuration(900) }
     }
 
-    fun show() { bot.visibility = View.VISIBLE }
+    fun show() { hidden = false; bot.visibility = View.VISIBLE }
 
     private fun showBin() {
         if (bin != null) return
@@ -80,10 +90,15 @@ class BotService : AccessibilityService() {
 
     private fun track(s: String, last: Boolean = false) {
         log = if (log.isEmpty()) s else "$log\n$s"
-        if (last) save(s)
+        if (last) {
+            save(s)
+            val good = s.startsWith("✅")
+            beep(if (good) android.media.ToneGenerator.TONE_PROP_ACK else android.media.ToneGenerator.TONE_PROP_NACK)
+            ui.post { bot.setImageResource(if (good) R.drawable.ic_happy else R.drawable.ic_sad) }
+        }
         ui.post {
             val v = status ?: TextView(this).apply {
-                setTextColor(Color.WHITE); background = GradientDrawable().apply { cornerRadius = 40f; setColor(0xEE221B3A.toInt()) }; setPadding(30, 20, 30, 20)
+                setTextColor(Color.WHITE); background = GradientDrawable().apply { cornerRadius = 40f; setColor(0xFF4A2C1A.toInt()) }; setPadding(30, 20, 30, 20)
                 status = this
                 wm.addView(this, params(-2, -2).apply {
                     gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL; y = 100
@@ -134,11 +149,51 @@ class BotService : AccessibilityService() {
     private val screenWatch = object : android.content.BroadcastReceiver() {
         override fun onReceive(c: android.content.Context, i: Intent) {
             if (i.action == Intent.ACTION_SCREEN_OFF) { stop = true; bot.visibility = View.GONE; hideBin() }
-            else bot.visibility = View.VISIBLE
+            else if (!hidden) bot.visibility = View.VISIBLE
         }
     }
 
     fun shutdown() { stop = true; disableSelf() }
+
+    private fun soundOn() = getSharedPreferences("bot", MODE_PRIVATE).getBoolean("sound", true)
+
+    private fun beep(tone: Int) {
+        if (!soundOn()) return
+        val g = android.media.ToneGenerator(android.media.AudioManager.STREAM_MUSIC, 60)
+        g.startTone(tone, 250)
+        ui.postDelayed({ g.release() }, 500)
+    }
+
+    private fun chatter() {
+        ui.postDelayed({
+            val awake = (getSystemService(POWER_SERVICE) as PowerManager).isInteractive
+            if (!running && awake && bot.visibility == View.VISIBLE && bubble == null) {
+                val line = lines.random()
+                val v = TextView(this).apply {
+                    text = line; setTextColor(0xFF4A2C1A.toInt()); setPadding(32, 20, 32, 20)
+                    background = GradientDrawable().apply { cornerRadius = 40f; setColor(0xFFFFF4E0.toInt()) }
+                }
+                bubble = v
+                wm.addView(v, params(-2, -2).apply {
+                    gravity = Gravity.TOP or Gravity.START; x = botLp.x; y = maxOf(0, botLp.y - 110)
+                    flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                })
+                bot.setImageResource(R.drawable.ic_happy)
+                if (soundOn()) tts?.speak(line, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "chat")
+                ui.postDelayed({ wm.removeView(v); bubble = null; if (!running) bot.setImageResource(R.drawable.ic_bot) }, 3500)
+            }
+            chatter()
+        }, (45000L..100000L).random())
+    }
+
+    // Gemini's daily quota resets at midnight Pacific time
+    private fun count(model: String) {
+        val p = getSharedPreferences("bot", MODE_PRIVATE)
+        val day = java.time.LocalDate.now(java.time.ZoneId.of("America/Los_Angeles")).toString()
+        var o = JSONObject(p.getString("calls", "{}"))
+        if (o.optString("day") != day) o = JSONObject().put("day", day)
+        p.edit().putString("calls", o.put(model, o.optInt(model) + 1).toString()).apply()
+    }
 
     private fun front() = rootInActiveWindow?.packageName?.toString()
 
@@ -151,11 +206,11 @@ class BotService : AccessibilityService() {
     fun run(task: String) {
         if (running) return
         running = true; stop = false; bot.setImageResource(R.drawable.ic_busy); current = task; log = ""
-        track("Task: $task")
+        track("Task: $task"); beep(android.media.ToneGenerator.TONE_PROP_BEEP)
         Thread {
             try { loop(task) } catch (e: Exception) { track("❌ Error: ${e.message}", true) }
             if (stop) track("⏹ Stopped by you", true)
-            running = false; ui.post { bot.setImageResource(R.drawable.ic_bot) }
+            running = false; ui.postDelayed({ if (!running) bot.setImageResource(R.drawable.ic_bot) }, 3000)
         }.start()
     }
 
@@ -277,6 +332,7 @@ open: text is the app name. type: index of an input. done or fail: text is the r
             .put("parts", org.json.JSONArray().put(JSONObject().put("text", prompt)))))
             .put("generationConfig", JSONObject().put("responseMimeType", "application/json"))
         c.outputStream.use { it.write(body.toString().toByteArray()) }
+        count(model)
         if (c.responseCode in listOf(404, 429, 500, 503) && tried + 1 < models.size) {
             pick++
             return ask(prompt, tried + 1)
@@ -292,7 +348,7 @@ open: text is the app name. type: index of an input. done or fail: text is the r
         var box: View? = null
         ui.post {
             val v = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL; setPadding(40, 40, 40, 40); setBackgroundColor(0xFF221B3A.toInt())
+                orientation = LinearLayout.VERTICAL; setPadding(40, 40, 40, 40); setBackgroundColor(0xFF4A2C1A.toInt())
                 addView(TextView(context).apply { text = msg; textSize = 16f; setTextColor(Color.WHITE) })
                 for ((name, value) in listOf("Allow this step" to true, "Cancel task" to false))
                     addView(Button(context).apply { text = name; setOnClickListener { yes = value; latch.countDown() } })
@@ -308,5 +364,5 @@ open: text is the app name. type: index of an input. done or fail: text is the r
 
     override fun onAccessibilityEvent(e: AccessibilityEvent?) {}
     override fun onInterrupt() {}
-    override fun onUnbind(i: Intent?): Boolean { stop = true; instance = null; unregisterReceiver(screenWatch); ui.removeCallbacksAndMessages(null); wm.removeView(bot); return false }
+    override fun onUnbind(i: Intent?): Boolean { stop = true; instance = null; tts?.shutdown(); bubble?.let { wm.removeView(it) }; unregisterReceiver(screenWatch); ui.removeCallbacksAndMessages(null); wm.removeView(bot); return false }
 }
