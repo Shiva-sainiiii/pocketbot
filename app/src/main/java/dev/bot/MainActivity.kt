@@ -63,6 +63,18 @@ class MainActivity : Activity() {
             addView(toggle("Sounds and Momo's chatter", "sound", true))
             addView(card(usage))
             addView(card(Button(context).apply {
+                text = "Generate Momo's cute voice"; isAllCaps = false
+                setOnClickListener {
+                    BotService.instance?.makeVoice() ?: Toast.makeText(context, "Start Momo first", Toast.LENGTH_SHORT).show()
+                }
+            }).apply { solid() })
+            addView(card(Button(context).apply {
+                text = "Change Momo's voice"; isAllCaps = false
+                setOnClickListener {
+                    BotService.instance?.nextVoice() ?: Toast.makeText(context, "Start Momo first", Toast.LENGTH_SHORT).show()
+                }
+            }).apply { solid() })
+            addView(card(Button(context).apply {
                 text = "Start Momo"; isAllCaps = false
                 setOnClickListener {
                     val running = BotService.instance
@@ -110,7 +122,9 @@ class MainActivity : Activity() {
                         .setPositiveButton("Copy") { _, _ ->
                             getSystemService(ClipboardManager::class.java)
                                 .setPrimaryClip(ClipData.newPlainText("log", h.getString("task") + "\n" + h.getString("log")))
-                        }.setNegativeButton("Close", null).show()
+                        }.setNegativeButton(if (BotService.instance?.busy == true) "Stop task" else "Close") { _, _ ->
+                BotService.instance?.stopTask()
+            }.show()
                 }
             }))
         }
@@ -121,6 +135,7 @@ class VoiceActivity : Activity() {
     private lateinit var input: EditText
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
+        BotService.instance?.pausedUntil = android.os.SystemClock.uptimeMillis() + 60000
         val voiceOnly = getSharedPreferences("bot", MODE_PRIVATE).getBoolean("voiceOnly", false)
         input = EditText(this).apply {
             hint = "Type a task"; setTextColor(BROWN); setHintTextColor(0xFF9C7B65.toInt()); setPadding(40, 32, 40, 32)
@@ -129,7 +144,7 @@ class VoiceActivity : Activity() {
         val box = FrameLayout(this).apply { setPadding(48, 24, 48, 0); addView(input) }
         if (voiceOnly) { if (b == null) listen(true); return }
         val d = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Light_Dialog_Alert)
-            .setTitle("What should I do?")
+            .setTitle(if (BotService.instance?.busy == true) "What should I change?" else "What should I do?")
             .setMessage("Last task:\n" + (BotService.instance?.log ?: "Bot is off").takeLast(400))
             .setView(box)
             .setPositiveButton("Run") { _, _ ->
@@ -165,6 +180,7 @@ class VoiceActivity : Activity() {
             if (direct) finish()
         }
     }
+    override fun onDestroy() { super.onDestroy(); BotService.instance?.pausedUntil = 0 }
     override fun onActivityResult(req: Int, res: Int, data: Intent?) {
         val said = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
         if (req == 2) { finish(); if (said != null) BotService.instance?.run(said) }
