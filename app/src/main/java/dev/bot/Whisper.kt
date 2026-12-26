@@ -61,17 +61,29 @@ fun Activity.whisper(key: String, done: (String?) -> Unit) {
             }
         }.start()
     }
+    val wave = android.widget.TextView(this).apply { textSize = 28f; gravity = android.view.Gravity.CENTER; setTextColor(0xFFFF6B1A.toInt()) }
+    val face = android.widget.LinearLayout(this).apply {
+        orientation = android.widget.LinearLayout.VERTICAL; gravity = android.view.Gravity.CENTER_HORIZONTAL
+        addView(android.widget.ImageView(context).apply { setImageResource(R.drawable.ic_happy) }, 200, 200)
+        addView(wave)
+    }
+    var levels = "▁▁▁▁▁▁▁▁▁▁▁▁"
     dialog = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Light_Dialog_Alert)
         .setTitle("Boliye, main sun rahi hoon...")
         .setNegativeButton("Stop") { _, _ -> end(false) }
         .setPositiveButton("Done", null)
         .setOnCancelListener { end(false) }
+        .setView(face)
         .show()
+    dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setTextColor(0xFFD32F2F.toInt())
     dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener { end(true) }
     fun watch() {
         ui.postDelayed({
             ticks++
-            if (rec.maxAmplitude > 1800) { heard = true; quiet = 0 } else quiet++
+            val amp = rec.maxAmplitude
+            levels = levels.drop(1) + "▁▂▃▄▅▆▇█"[(amp / 1000).coerceIn(0, 7)]
+            wave.text = levels
+            if (amp > 1800) { heard = true; quiet = 0 } else quiet++
             if ((heard && quiet >= 10) || ticks >= 75) end(heard)
             else if (!heard && ticks >= 30) end(false)
             else watch()

@@ -51,13 +51,16 @@ class BotService : AccessibilityService() {
     private fun talk(text: String, fallback: Int) {
         if (!soundOn()) return
         val mine = ++turn
+        fetching = text.isNotEmpty()
         if (text.isEmpty()) { ui.post { if (mine == turn && !play(fallback)) phoneSay(spoken[fallback]) }; return }
         Thread {
             val audio = try {
-                tts("gemini-3.8-flash-lite-tts", text, 0) ?: tts("gemini-3.8-flash-tts", text, 0)
+                val mood = if (fallback == 9) ", a little sad and apologetic" else ", very happy and excited, giggling at jokes"
+                tts("gemini-3.8-flash-lite-tts", text, mood) ?: tts("gemini-3.8-flash-tts", text, mood)
             } catch (e: Exception) { null }
             ui.post {
                 if (mine == turn) {
+                    fetching = false
                     if (audio == null) phoneSay(text) else {
                         val f = java.io.File(filesDir, "reply.wav"); f.writeBytes(audio)
                         player?.release()
@@ -69,6 +72,64 @@ class BotService : AccessibilityService() {
     }
 
     private fun speak(i: Int) = talk("", i)
+
+    @Volatile private var fetching = false
+    private fun prefs() = getSharedPreferences("bot", MODE_PRIVATE)
+
+    // bolna khatam hone ke baad hi mic kholo, warna Momo khud ko sunega
+    private fun followUp(tries: Int = 0) {
+        ui.postDelayed({
+            if (!running && !stop) {
+                if ((fetching || player?.isPlaying == true || phone?.isSpeaking == true) && tries < 40) followUp(tries + 1)
+                else startActivity(Intent(this, VoiceActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
+        }, 1000)
+    }
+
+    private fun buzz() {
+        @Suppress("DEPRECATION") val v = getSystemService(VIBRATOR_SERVICE) as android.os.Vibrator
+        v.vibrate(android.os.VibrationEffect.createOneShot(60, android.os.VibrationEffect.DEFAULT_AMPLITUDE))
+    }
+
+    // "yaad rakho ...", "sab bhool jao", "routine good night = ..." yahin handle hote hain
+    private fun command(task: String): Boolean {
+        val t = task.trim()
+        val keep = Regex("^(yaad rakho?|yaad rakhna|remember|याद रखो?|याद रखना)[ ,:]+(.+)", RegexOption.IGNORE_CASE).find(t)
+        val routine = Regex("^(routine|रूटीन) (.+?)\\s*(=|:| matlab | मतलब )\\s*(.+)", RegexOption.IGNORE_CASE).find(t)
+        when {
+            keep != null -> prefs().edit().putString("memory", (prefs().getString("memory", "")!! + "\n- " + keep.groupValues[2]).takeLast(1500)).apply()
+            Regex("^(sab bhool jao|forget everything|सब भूल जाओ)\\W*$", RegexOption.IGNORE_CASE).matches(t) -> prefs().edit().remove("memory").apply()
+            routine != null -> {
+                val all = JSONObject(prefs().getString("routines", "{}")!!)
+                all.put(clean(routine.groupValues[2]), routine.groupValues[4])
+                prefs().edit().putString("routines", all.toString()).apply()
+            }
+            else -> return false
+        }
+        talk("ठीक है, याद रख लिया", 11); say("Yaad rakh liya")
+        return true
+    }
+
+    private fun clean(s: String) = s.lowercase().replace("momo", "").trim(' ', '.', ',', '!', '?', '।')
+
+    private fun expand(task: String): String {
+        val steps = JSONObject(prefs().getString("routines", "{}")!!).optString(clean(task))
+        return if (steps.isEmpty()) task else "Do all of these, one by one: $steps"
+    }
+
+    private fun morning() {
+        val today = java.time.LocalDate.now().toString()
+        if (java.time.LocalTime.now().hour != 9 || prefs().getString("greeted", "") == today) return
+        prefs().edit().putString("greeted", today).apply()
+        val all = org.json.JSONArray(prefs().getString("history", "[]"))
+        val since = System.currentTimeMillis() - 86400000L
+        val pending = (0 until all.length()).map { all.getJSONObject(it) }
+            .count { it.getLong("time") > since && !it.getString("status").startsWith("✅") }
+        talk("गुड मॉर्निंग $who! " + if (pending > 0) "$pending काम अधूरे हैं, बता दो तो कर दूँ?" else "आज क्या करना है?", 0)
+    }
+
+    fun tuck(away: Boolean) { if (!hidden) bot.visibility = if (away) View.GONE else View.VISIBLE }
+
 
     @Volatile private var making = false
     private var player: android.media.MediaPlayer? = null
@@ -90,8 +151,8 @@ class BotService : AccessibilityService() {
             try {
                 for (i in spoken.indices) {
                     if (clip(i).exists()) continue
-                    var audio = tts("gemini-3.8-flash-lite-tts", spoken[i], i)
-                    if (audio == null) audio = tts("gemini-3.8-flash-tts", spoken[i], i)
+                    var audio = tts("gemini-3.8-flash-lite-tts", spoken[i])
+                    if (audio == null) audio = tts("gemini-3.8-flash-tts", spoken[i])
                     if (audio == null) break
                     clip(i).writeBytes(audio)
                     Thread.sleep(21000)
@@ -106,14 +167,14 @@ class BotService : AccessibilityService() {
 
     @Volatile private var voiceError = ""
 
-    private fun tts(model: String, line: String, i: Int): ByteArray? {
+    private fun tts(model: String, line: String, mood: String = ""): ByteArray? {
         val c = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent")
             .openConnection() as HttpURLConnection
         c.doOutput = true; c.connectTimeout = 30000; c.readTimeout = 60000
         c.setRequestProperty("Content-Type", "application/json")
         c.setRequestProperty("x-goog-api-key", getSharedPreferences("bot", MODE_PRIVATE).getString("key", ""))
         val part = JSONObject().put("text", line).put("speechMetadata", JSONObject()
-            .put("style", "a playful, cheeky, cute little kid"))
+            .put("style", "a playful, cheeky, cute little kid" + mood))
         val body = JSONObject().put("contents", org.json.JSONArray().put(JSONObject().put("role", "user")
             .put("parts", org.json.JSONArray().put(part))))
             .put("generationConfig", JSONObject().put("responseModalities", org.json.JSONArray().put("AUDIO"))
@@ -145,7 +206,7 @@ class BotService : AccessibilityService() {
             if (it == android.speech.tts.TextToSpeech.SUCCESS) phone?.language = java.util.Locale("hi", "IN")
         }
         bot = ImageView(this).apply { setImageResource(R.drawable.ic_bot); background = Blob(); setPadding(16, 16, 16, 16) }
-        val lp = params(150, 150).apply { gravity = Gravity.TOP or Gravity.START; y = 500 }
+        val lp = params(150, 150).apply { gravity = Gravity.TOP or Gravity.START; x = prefs().getInt("bx", 0); y = prefs().getInt("by", 500) }
         var x0 = 0f; var y0 = 0f; var px = 0; var py = 0; var moved = false
         bot.setOnTouchListener { _, e ->
             when (e.action) {
@@ -160,6 +221,7 @@ class BotService : AccessibilityService() {
                     val m = resources.displayMetrics
                     val drop = e.rawY > m.heightPixels - 450 && Math.abs(e.rawX - m.widthPixels / 2) < 250
                     hideBin()
+                    if (!drop) prefs().edit().putInt("bx", lp.x).putInt("by", lp.y).apply()
                     if (drop) { stop = true; hidden = true; bot.visibility = View.GONE; say("Momo is hidden. Open the app and tap Start Momo") }
                 } else {
                     startActivity(Intent(this, VoiceActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -202,7 +264,10 @@ class BotService : AccessibilityService() {
             save(if (reply.isEmpty()) s else "${s.take(1)} $reply")
             val good = s.startsWith("✅")
             beep(if (good) android.media.ToneGenerator.TONE_PROP_ACK else android.media.ToneGenerator.TONE_PROP_NACK)
-            talk(reply, if (good) 8 else 9)
+            buzz()
+            val more = good && prefs().getBoolean("voiceOnly", false) && prefs().getString("groq", "")!!.isNotBlank()
+            talk(if (more && reply.isNotEmpty()) "$reply और कुछ करूँ?" else reply, if (good) 8 else 9)
+            if (more) followUp()
             ui.post { bot.setImageResource(if (good) R.drawable.ic_happy else R.drawable.ic_sad) }
         }
         ui.post {
@@ -278,6 +343,7 @@ class BotService : AccessibilityService() {
     private fun chatter() {
         ui.postDelayed({
             val awake = (getSystemService(POWER_SERVICE) as PowerManager).isInteractive
+            if (!running && awake && soundOn()) morning()
             if (!running && awake && bot.visibility == View.VISIBLE && bubble == null) {
                 val line = lines.random()
                 val v = TextView(this).apply {
@@ -314,7 +380,9 @@ class BotService : AccessibilityService() {
 
     private fun say(s: String) = ui.post { Toast.makeText(this, s, Toast.LENGTH_LONG).show() }
 
-    fun run(task: String) {
+    fun run(said: String) {
+        if (!running && command(said)) return
+        val task = expand(said)
         if (running) {
             if (Regex("^(stop|ruk|ruko|band karo|cancel)\\b.{0,12}$", RegexOption.IGNORE_CASE).matches(task.trim())) stop = true
             else { changes += "- $task\n"; track("Change: $task"); speak(11) }
@@ -323,7 +391,7 @@ class BotService : AccessibilityService() {
         changes = ""; reply = ""
         running = true; stop = false; pick = 0; bot.setImageResource(R.drawable.ic_busy); current = task; log = ""
         track("Task: $task"); beep(android.media.ToneGenerator.TONE_PROP_BEEP)
-        speak(12)
+        speak(12); buzz()
         Thread {
             try { loop(task) } catch (e: Exception) { track("❌ Error: ${e.message}", true) }
             if (stop) track("⏹ Stopped by you", true)
@@ -375,6 +443,8 @@ TASK from the user (never forget it): $task
 Changes the user asked for while you were working (they override the task, newest wins):
 $changes
 Your progress notes: $memo
+Things the user asked you to remember:
+${getSharedPreferences("bot", MODE_PRIVATE).getString("memory", "")}
 Earlier tasks, background only, do not redo them: $past
 Steps so far:
 $history
@@ -401,7 +471,9 @@ sleep: only if the user asks you to close, hide or go to sleep. open: text is th
             if (act == "done") { track("✅ $text", true); return }
             if (act == "sleep") { track("✅ Momo is hidden. Open the app and tap Start Momo", true); ui.post { hidden = true; bot.visibility = View.GONE }; return }
             if (act == "fail") { track("❌ $text", true); return }
-            track("Step ${step + 1}: $act ${a.optString("why")}")
+            val doing = when (act) { "open" -> "App khol rahi hoon"; "tap" -> "Tap kar rahi hoon"; "type" -> "Likh rahi hoon"
+                "scroll" -> "Scroll kar rahi hoon"; "back" -> "Wapas ja rahi hoon"; else -> "Ruk rahi hoon" }
+            track("Step ${step + 1}: $doing")
             val risky = a.optBoolean("risky") ||
                 (act == "tap" && Regex("send|delete|remove|pay|post|empty", RegexOption.IGNORE_CASE).containsMatchIn(label))
             if (risky) speak(10)

@@ -76,7 +76,7 @@ class MainActivity : Activity() {
         }
         fun button(label: CharSequence, color: Int, radius: Float, act: () -> Unit) = Button(this).apply {
             text = label; isAllCaps = false; textSize = 15f; stateListAnimator = null
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            typeface = Typeface.create(resources.getFont(R.font.nunito), Typeface.BOLD)
             setTextColor(0xFFFFF4E0.toInt()); setPadding(32, 40, 32, 40)
             background = GradientDrawable().apply { cornerRadius = radius; setColor(color) }
             setOnClickListener { act() }
@@ -105,7 +105,7 @@ class MainActivity : Activity() {
         }
         fun heading(t: CharSequence, size: Float) = TextView(this).apply {
             text = t; textSize = size; setTextColor(BROWN); setPadding(8, 32, 0, 24)
-            typeface = Typeface.create("casual", Typeface.BOLD)
+            typeface = Typeface.create(resources.getFont(R.font.nunito), Typeface.BOLD)
         }
         val start = button("Start Momo".withIcon(R.drawable.ic_play), ORANGE, 100f) {
             val running = BotService.instance
@@ -114,9 +114,14 @@ class MainActivity : Activity() {
                 startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
             }
         }
+        avatar = ImageView(this).apply { setImageResource(R.drawable.ic_happy) }
+        live = TextView(this)
+        bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { isIndeterminate = true }
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; setPadding(48, 48, 48, (100 * resources.displayMetrics.density).toInt())
-            addView(heading("Momo", 38f))
+            addView(heading("Momo", 22f))
+            addView(avatar, LinearLayout.LayoutParams(220, 220).apply { gravity = android.view.Gravity.CENTER_HORIZONTAL })
+            addView(card(live)); addView(bar)
             addView(row(start, button("Sleep fully".withIcon(R.drawable.ic_moon), BROWN, 100f) {
                 AlertDialog.Builder(this@MainActivity).setTitle("Momo ko sula du?")
                     .setPositiveButton("Yes, Sleep") { _, _ -> BotService.instance?.shutdown() }
@@ -150,8 +155,29 @@ class MainActivity : Activity() {
         setCompoundDrawables(d, null, null, null); compoundDrawablePadding = 28
     }
 
+    private lateinit var avatar: ImageView
+    private lateinit var live: TextView
+    private lateinit var bar: ProgressBar
+    private val ticker = android.os.Handler(android.os.Looper.getMainLooper())
+    private var wasBusy = false
+
+    // har aadhe second mein status card update
+    private fun tick() {
+        val busy = BotService.instance?.busy == true
+        live.visibility = if (busy) View.VISIBLE else View.GONE
+        bar.visibility = live.visibility
+        live.text = "Momo is working... " + (BotService.instance?.log?.substringAfterLast('\n') ?: "")
+        avatar.setImageResource(if (busy) R.drawable.ic_busy else R.drawable.ic_happy)
+        if (wasBusy && !busy) { wasBusy = false; recreate(); return }
+        wasBusy = busy
+        ticker.postDelayed({ tick() }, 500)
+    }
+
+    override fun onPause() { super.onPause(); ticker.removeCallbacksAndMessages(null); BotService.instance?.tuck(false) }
+
     override fun onResume() {
         super.onResume()
+        BotService.instance?.tuck(true); tick()
         val calls = org.json.JSONObject(prefs.getString("calls", "{}")!!)
         val today = java.time.LocalDate.now(java.time.ZoneId.of("America/Los_Angeles")).toString()
         var voice = 0; var chat = 0
