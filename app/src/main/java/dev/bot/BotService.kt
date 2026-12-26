@@ -214,8 +214,10 @@ class BotService : AccessibilityService() {
                     val drop = e.rawY > m.heightPixels - 450 && Math.abs(e.rawX - m.widthPixels / 2) < 250
                     hideBin()
                     if (!drop) prefs().edit().putInt("bx", lp.x).putInt("by", lp.y).apply()
+                    if (!drop) bot.animate().rotationBy(360f).setDuration(400)
                     if (drop) { stop = true; hidden = true; bot.visibility = View.GONE; say("Momo is hidden. Open the app and tap Start Momo") }
                 } else {
+                    bot.animate().scaleX(1.3f).scaleY(0.8f).setDuration(100).withEndAction { bot.animate().scaleX(1f).scaleY(1f).setInterpolator(android.view.animation.OvershootInterpolator(4f)).setDuration(300) }
                     startActivity(Intent(this, VoiceActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 }
             }
@@ -402,6 +404,7 @@ class BotService : AccessibilityService() {
         var memo = ""
         var note = ""
         var lastAsk = 0L
+        var look = false
         val seen = HashMap<String, Int>()
         repeat(40) { step ->
             if (step == 0) Thread.sleep(2000) // stays under 15 requests a minute
@@ -418,10 +421,11 @@ class BotService : AccessibilityService() {
             val screen = StringBuilder()
             fun walk(n: Node?) {
                 if (n == null || nodes.size >= 120) return
+                val r = android.graphics.Rect().also { n.getBoundsInScreen(it) }
                 val label = if (n.isPassword) "password field" else (n.text ?: n.contentDescription ?: "").toString().take(80)
                 if (n.isVisibleToUser && (label.isNotEmpty() || n.isClickable || n.isEditable)) {
                     val id = n.viewIdResourceName?.substringAfter('/') ?: ""
-                    screen.append("${nodes.size}: \"$label\" $id${if (n.isEditable) " [input]" else ""}\n")
+                    screen.append("${nodes.size}: \"$label\" $id${if (n.isEditable) " [input]" else ""} @${r.centerX() * 1000 / size().x},${r.centerY() * 1000 / size().y}\n")
                     nodes.add(n)
                 }
                 for (i in 0 until n.childCount) walk(n.getChild(i))
@@ -430,6 +434,8 @@ class BotService : AccessibilityService() {
             Thread.sleep(maxOf(0L, lastAsk + 4200 - SystemClock.uptimeMillis()))
             lastAsk = SystemClock.uptimeMillis()
             val seenChanges = changes
+            val image = if ((look || nodes.size < 4) && nodes.none { it.isPassword }) shot() else null
+            look = false
             val a = ask("""You are Momo, a careful assistant that controls an Android phone.
 TASK from the user (never forget it): $task
 Changes the user asked for while you were working (they override the task, newest wins):
@@ -447,18 +453,24 @@ Rules:
 1. First check whether your last step worked by reading this screen.
 2. Never repeat a step that failed or changed nothing. Try another way: a different button, scroll, or back.
 3. If the page is still loading, use wait.
-4. For popups, read the whole text and pick the button that serves the task. Never turn off security features or approve permissions, payments or logins: use fail and ask the user.
+4. For popups, read the whole text and pick the button that serves the task. Never turn off security features or approve permissions, payments or logins: use fail and ask the user. Confirming a delete or clear that the user asked for is fine, with risky true.
+7. To clear notifications: action notifications, then tap Clear all, or swipe left on one.
+8. Photos and icons without text: use look, then tap_at or long_press with x,y. To select several photos, long_press one, then tap_at the others.
 5. Close ads with their skip or close button.
 6. Use done only when this screen proves the task is complete, and say what proves it. Otherwise continue, or use fail and say why.
-Reply with one JSON object: {"action":"sleep|open|tap|type|scroll|back|wait|done|fail","index":0,"text":"","risky":false,"why":"","memo":"","say":""}
+Reply with one JSON object: {"action":"sleep|open|tap|tap_at|long_press|swipe|type|scroll|notifications|home|recents|look|back|wait|done|fail","x":0,"y":0,"index":0,"text":"","risky":false,"why":"","memo":"","say":""}
 say: only with done or fail, one short friendly sentence in Hindi, Devanagari script, telling the result. Address the user by name if known: $who
-sleep: only if the user asks you to close, hide or go to sleep. open: text is the app name. type: index of an input. done or fail: text is the result. memo: short notes on what is finished and what remains. risky: true if this step sends, deletes, buys, posts or cannot be undone.""")
+sleep: only if the user asks you to close, hide or go to sleep. open: text is the app name. type: index of an input. tap_at and long_press: x,y from 0 to 1000 of the screen. swipe: text is up, down, left or right, x,y is where it starts. look: get a screenshot in the next step. done or fail: text is the result. memo: short notes on what is finished and what remains. risky: true if this step sends, deletes, buys, posts or cannot be undone.""", image)
             if (stop) return
             if (paused() || changes != seenChanges || front() != current) return@repeat
             val act = a.getString("action"); val text = a.optString("text")
             memo = a.optString("memo", memo)
             reply = a.optString("say")
-            val node = nodes.getOrNull(a.optInt("index", -1))
+            val px = a.optInt("x", 500).coerceIn(0, 1000) * size().x / 1000f
+            val py = a.optInt("y", 500).coerceIn(0, 1000) * size().y / 1000f
+            val node = if (act == "tap_at") nodes.filter { n -> android.graphics.Rect().also { n.getBoundsInScreen(it) }.contains(px.toInt(), py.toInt()) }
+                .minByOrNull { n -> android.graphics.Rect().also { n.getBoundsInScreen(it) }.let { it.width() * it.height() } }
+                else nodes.getOrNull(a.optInt("index", -1))
             val label = "${node?.text ?: ""} ${node?.contentDescription ?: ""} ${node?.viewIdResourceName ?: ""}"
             if (act == "done") { track("✅ $text", true); return }
             if (act == "sleep") { track("✅ Momo is hidden. Open the app and tap Start Momo", true); ui.post { hidden = true; bot.visibility = View.GONE }; return }
@@ -467,18 +479,29 @@ sleep: only if the user asks you to close, hide or go to sleep. open: text is th
                 "scroll" -> "Scroll kar rahi hoon"; "back" -> "Wapas ja rahi hoon"; else -> "Ruk rahi hoon" }
             track("Step ${step + 1}: $doing")
             val risky = a.optBoolean("risky") ||
-                (act == "tap" && Regex("send|delete|remove|pay|post|empty", RegexOption.IGNORE_CASE).containsMatchIn(label))
+                ((act == "tap" || act == "tap_at") && Regex("send|delete|remove|pay|post|empty|clear|trash|erase|हटा|मिटा", RegexOption.IGNORE_CASE).containsMatchIn(label))
             if (risky) speak(10)
             if (risky && !confirm("${a.optString("why")}\n\n$act: $label")) { track("❌ Cancelled", true); return }
             if (stop) return
             if (paused() || changes != seenChanges || front() != current) return@repeat
-            val key = "$act|$label|$text|${screen.toString().hashCode()}"
+            val key = "$act|$label|$text|${px.toInt()},${py.toInt()}|${screen.toString().hashCode()}"
             val times = (seen[key] ?: 0) + 1
             seen[key] = times
             if (times >= 4) { track("❌ Stuck: the same step kept repeating", true); return }
             val before = snap()
             val ok = when (act) {
                 "wait" -> true
+                "look" -> { look = true; true }
+                "tap_at" -> gesture(px, py, px, py, 60)
+                "long_press" -> gesture(px, py, px, py, 800)
+                "swipe" -> {
+                    val d = size().x * 0.6f
+                    val (dx, dy) = when (text) { "left" -> -d to 0f; "right" -> d to 0f; "up" -> 0f to -d; else -> 0f to d }
+                    gesture(px, py, (px + dx).coerceIn(1f, size().x - 1f), (py + dy).coerceIn(1f, size().y - 1f), 300)
+                }
+                "notifications" -> performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS)
+                "home" -> performGlobalAction(GLOBAL_ACTION_HOME)
+                "recents" -> performGlobalAction(GLOBAL_ACTION_RECENTS)
                 "open" -> open(text).also { if (it) speak(13) }
                 "tap" -> generateSequence(node) { it.parent }.firstOrNull { it.isClickable }
                     ?.performAction(Node.ACTION_CLICK) ?: false
@@ -489,7 +512,7 @@ sleep: only if the user asks you to close, hide or go to sleep. open: text is th
                 "back" -> performGlobalAction(GLOBAL_ACTION_BACK)
                 else -> false
             }
-            history.append("$act $label $text -> ${if (ok) "ok" else "failed"}\n")
+            history.append("$act $label $text ${px.toInt()},${py.toInt()} -> ${if (ok) "ok" else "failed"}\n")
             settle()
             expected = if (paused()) current else front()
             note = if (times >= 2 || (act != "wait" && snap() == before)) "WARNING: the last step changed nothing or is repeating. Do something different." else ""
@@ -508,7 +531,35 @@ sleep: only if the user asks you to close, hide or go to sleep. open: text is th
         return true
     }
 
-    private fun ask(prompt: String, tried: Int = 0): JSONObject {
+    private fun size() = android.graphics.Point().also { @Suppress("DEPRECATION") wm.defaultDisplay.getRealSize(it) }
+
+    private fun gesture(x1: Float, y1: Float, x2: Float, y2: Float, ms: Long): Boolean {
+        val path = android.graphics.Path().apply { moveTo(x1, y1); lineTo(x2, y2) }
+        return dispatchGesture(android.accessibilityservice.GestureDescription.Builder()
+            .addStroke(android.accessibilityservice.GestureDescription.StrokeDescription(path, 0, ms)).build(), null, null)
+    }
+
+    private fun shot(): String? {
+        if (Build.VERSION.SDK_INT < 30) return null
+        val latch = CountDownLatch(1); var out: String? = null
+        takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
+            override fun onSuccess(r: ScreenshotResult) {
+                android.graphics.Bitmap.wrapHardwareBuffer(r.hardwareBuffer, r.colorSpace)?.let { hw ->
+                    val small = android.graphics.Bitmap.createScaledBitmap(hw.copy(android.graphics.Bitmap.Config.ARGB_8888, false),
+                        540, 540 * hw.height / hw.width, true)
+                    val bytes = java.io.ByteArrayOutputStream()
+                    small.compress(android.graphics.Bitmap.CompressFormat.JPEG, 70, bytes)
+                    out = android.util.Base64.encodeToString(bytes.toByteArray(), android.util.Base64.NO_WRAP)
+                }
+                r.hardwareBuffer.close(); latch.countDown()
+            }
+            override fun onFailure(code: Int) { latch.countDown() }
+        })
+        latch.await(5, TimeUnit.SECONDS)
+        return out
+    }
+
+    private fun ask(prompt: String, image: String?, tried: Int = 0): JSONObject {
         val p = getSharedPreferences("bot", MODE_PRIVATE)
         // the person's own models first, then built-in backups
         val models = (p.getString("model", "")!!.split(",") + listOf("gemini-3.1-flash-lite", "gemini-3.5-flash-lite",
@@ -521,14 +572,15 @@ sleep: only if the user asks you to close, hide or go to sleep. open: text is th
         c.doOutput = true; c.connectTimeout = 30000; c.readTimeout = 60000
         c.setRequestProperty("Content-Type", "application/json")
         c.setRequestProperty("x-goog-api-key", p.getString("key", ""))
-        val body = JSONObject().put("contents", org.json.JSONArray().put(JSONObject()
-            .put("parts", org.json.JSONArray().put(JSONObject().put("text", prompt)))))
+        val parts = org.json.JSONArray().put(JSONObject().put("text", prompt))
+        if (image != null) parts.put(JSONObject().put("inlineData", JSONObject().put("mimeType", "image/jpeg").put("data", image)))
+        val body = JSONObject().put("contents", org.json.JSONArray().put(JSONObject().put("parts", parts)))
             .put("generationConfig", JSONObject().put("responseMimeType", "application/json"))
         c.outputStream.use { it.write(body.toString().toByteArray()) }
         count(model)
         if (c.responseCode in listOf(404, 429, 500, 503) && tried + 1 < models.size) {
             pick++
-            return ask(prompt, tried + 1)
+            return ask(prompt, image, tried + 1)
         }
         if (c.responseCode != 200) error("Gemini ${c.responseCode}: check key, model ID and quota")
         val out = JSONObject(c.inputStream.bufferedReader().readText())
@@ -540,14 +592,25 @@ sleep: only if the user asks you to close, hide or go to sleep. open: text is th
         val latch = CountDownLatch(1); var yes = false
         var box: View? = null
         ui.post {
+            fun round(c: Int, r: Float) = GradientDrawable().apply { cornerRadius = r; setColor(c) }
             val v = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL; setPadding(40, 40, 40, 40); setBackgroundColor(0xFF4A2C1A.toInt())
-                addView(TextView(context).apply { text = msg; textSize = 16f; setTextColor(Color.WHITE) })
-                for ((name, value) in listOf("Allow this step" to true, "Cancel task" to false))
-                    addView(Button(context).apply { text = name; setOnClickListener { yes = value; latch.countDown() } })
+                orientation = LinearLayout.VERTICAL; setPadding(56, 48, 56, 40); background = round(0xFFFFF8E7.toInt(), 72f); elevation = 24f
+                addView(ImageView(context).apply { setImageResource(R.drawable.ic_bot); background = round(0xFFFF6B1A.toInt(), 100f) },
+                    LinearLayout.LayoutParams(130, 130).apply { gravity = Gravity.CENTER_HORIZONTAL })
+                addView(TextView(context).apply { text = "Ye kar doon?"; textSize = 20f; gravity = Gravity.CENTER; setTextColor(0xFF3E2723.toInt()); setPadding(0, 24, 0, 8) })
+                addView(TextView(context).apply { text = msg; textSize = 14f; maxLines = 6; gravity = Gravity.CENTER; setTextColor(0xFF6D4C41.toInt()); setPadding(0, 0, 0, 32) })
+                val row = LinearLayout(context)
+                for ((icon, value) in listOf(R.drawable.ic_cross to false, R.drawable.ic_check to true))
+                    row.addView(ImageButton(context).apply {
+                        setImageResource(icon); contentDescription = if (value) "Allow" else "Cancel"
+                        background = round(if (value) 0xFFFF6B1A.toInt() else 0xFF3E2723.toInt(), 100f)
+                        setOnClickListener { yes = value; latch.countDown() }
+                    }, LinearLayout.LayoutParams(0, 130, 1f).apply { leftMargin = 12; rightMargin = 12 })
+                addView(row)
             }
             box = v
-            wm.addView(v, params(-1, -2).apply { gravity = Gravity.BOTTOM })
+            wm.addView(v, params(size().x - 64, -2).apply { gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL; y = 48 })
+            v.translationY = 600f; v.animate().translationY(0f).setDuration(350).setInterpolator(android.view.animation.OvershootInterpolator())
         }
         latch.await(60, TimeUnit.SECONDS)
         ui.post { box?.let { wm.removeView(it) } }
