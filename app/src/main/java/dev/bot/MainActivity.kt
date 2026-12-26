@@ -66,6 +66,14 @@ class MainActivity : Activity() {
                 override fun afterTextChanged(s: android.text.Editable?) {}
             })
         }
+        val groq = EditText(this).apply {
+            hint = "Groq API key (better listening)"; inputType = 129; setText(prefs.getString("groq", ""))
+            addTextChangedListener(object : android.text.TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) { prefs.edit().putString("groq", "$s".trim()).apply() }
+                override fun afterTextChanged(s: android.text.Editable?) {}
+            })
+        }
         fun button(label: CharSequence, color: Int, radius: Float, act: () -> Unit) = Button(this).apply {
             text = label; isAllCaps = false; textSize = 15f; stateListAnimator = null
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
@@ -97,7 +105,7 @@ class MainActivity : Activity() {
             addView(heading("Momo", 38f))
             addView(row(start, button("Sleep fully".withIcon(R.drawable.ic_moon), BROWN, 100f) { BotService.instance?.shutdown() }))
             addView(heading("Setup", 20f))
-            addView(card(name).lead(R.drawable.ic_user)); addView(card(key).lead(R.drawable.ic_key)); addView(card(model).lead(R.drawable.ic_chip))
+            addView(card(name).lead(R.drawable.ic_user)); addView(card(key).lead(R.drawable.ic_key)); addView(card(model).lead(R.drawable.ic_chip)); addView(card(groq).lead(R.drawable.ic_mic))
             addView(save.apply {
                 isAllCaps = false; stateListAnimator = null; setTextColor(0xFFFFF4E0.toInt())
                 background = GradientDrawable().apply { cornerRadius = 28f; setColor(ORANGE) }
@@ -211,6 +219,19 @@ class VoiceActivity : Activity() {
     }
 
     private fun listen(direct: Boolean) {
+        val key = getSharedPreferences("bot", MODE_PRIVATE).getString("groq", "")!!.trim()
+        if (key.isNotEmpty()) {
+            if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 3)
+                Toast.makeText(this, "Allow the mic, then tap again", Toast.LENGTH_LONG).show()
+                return
+            }
+            whisper(key) { said ->
+                if (direct) { finish(); if (said != null) BotService.instance?.run(said) }
+                else if (said != null) input.setText(said)
+            }
+            return
+        }
         try {
             startActivityForResult(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
@@ -221,6 +242,9 @@ class VoiceActivity : Activity() {
         }
     }
     override fun onDestroy() { super.onDestroy(); BotService.instance?.pausedUntil = 0 }
+    override fun onRequestPermissionsResult(code: Int, p: Array<out String>, r: IntArray) {
+        if (getSharedPreferences("bot", MODE_PRIVATE).getBoolean("voiceOnly", false)) finish()
+    }
     override fun onActivityResult(req: Int, res: Int, data: Intent?) {
         val said = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
         if (req == 2) { finish(); if (said != null) BotService.instance?.run(said) }
