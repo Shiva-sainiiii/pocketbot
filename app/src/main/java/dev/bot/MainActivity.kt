@@ -7,6 +7,7 @@ import android.provider.Settings
 import android.speech.RecognizerIntent
 import android.widget.*
 import android.content.ClipData
+import android.graphics.Typeface
 import android.view.View
 import android.text.SpannableString
 import android.text.style.BackgroundColorSpan
@@ -50,48 +51,66 @@ class MainActivity : Activity() {
         }
         fun toggle(label: String, name: String, start: Boolean) = card(Switch(this).apply {
             text = label; isChecked = prefs.getBoolean(name, start)
+            thumbTintList = android.content.res.ColorStateList.valueOf(ORANGE)
+            trackTintList = android.content.res.ColorStateList.valueOf(BROWN)
             setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean(name, on).apply() }
         })
         usage = TextView(this)
         history = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val name = EditText(this).apply {
+            hint = "Your name (Momo will say it)"; setText(prefs.getString("name", ""))
+            addTextChangedListener(object : android.text.TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) { prefs.edit().putString("name", "$s").apply() }
+                override fun afterTextChanged(s: android.text.Editable?) {}
+            })
+        }
+        fun button(label: String, color: Int, radius: Float, act: () -> Unit) = Button(this).apply {
+            text = label; isAllCaps = false; textSize = 15f; stateListAnimator = null
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            setTextColor(0xFFFFF4E0.toInt()); setPadding(32, 40, 32, 40)
+            background = GradientDrawable().apply { cornerRadius = radius; setColor(color) }
+            setOnClickListener { act() }
+        }
+        fun row(a: View, b: View) = LinearLayout(this).apply {
+            addView(a, LinearLayout.LayoutParams(0, -1, 1f).apply { rightMargin = 12 })
+            addView(b, LinearLayout.LayoutParams(0, -1, 1f).apply { leftMargin = 12 })
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = 24 }
+        }
+        fun momo(act: (BotService) -> Unit) {
+            BotService.instance?.let(act) ?: Toast.makeText(this, "Start Momo first", Toast.LENGTH_SHORT).show()
+        }
+        fun heading(t: String, size: Float) = TextView(this).apply {
+            text = t; textSize = size; setTextColor(BROWN); setPadding(8, 32, 0, 24)
+            typeface = Typeface.create("casual", Typeface.BOLD)
+        }
+        val start = button("Start Momo", ORANGE, 100f) {
+            val running = BotService.instance
+            if (running != null) running.show() else {
+                Toast.makeText(this, "Open Downloaded apps, then turn Momo on", Toast.LENGTH_LONG).show()
+                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            }
+        }
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; setPadding(48, 48, 48, 48)
-            addView(TextView(context).apply { text = "Momo"; textSize = 30f; setTextColor(BROWN); setPadding(0, 0, 0, 40) })
-            addView(card(key)); addView(card(model))
-            addView(card(save).apply { solid() })
-            addView(toggle("Voice only: tap, speak, task starts", "voiceOnly", false))
-            addView(toggle("Sounds and Momo's chatter", "sound", true))
+            addView(heading("Momo", 38f))
+            addView(row(start, button("Sleep fully", BROWN, 100f) { BotService.instance?.shutdown() }))
+            addView(heading("Setup", 20f))
+            addView(card(name)); addView(card(key)); addView(card(model))
+            addView(save.apply {
+                isAllCaps = false; stateListAnimator = null; setTextColor(0xFFFFF4E0.toInt())
+                background = GradientDrawable().apply { cornerRadius = 28f; setColor(ORANGE) }
+            })
+            addView(heading("Personality", 20f))
+            addView(toggle("Voice only: tap, speak, go", "voiceOnly", false))
+            addView(toggle("Sounds and chatter", "sound", true))
+            addView(row(button("Make cute voice", ORANGE, 56f) { momo { it.makeVoice() } },
+                button("Phone voice", BROWN, 56f) { momo { it.nextVoice() } }))
             addView(card(usage))
-            addView(card(Button(context).apply {
-                text = "Generate Momo's cute voice"; isAllCaps = false
-                setOnClickListener {
-                    BotService.instance?.makeVoice() ?: Toast.makeText(context, "Start Momo first", Toast.LENGTH_SHORT).show()
-                }
-            }).apply { solid() })
-            addView(card(Button(context).apply {
-                text = "Change Momo's voice"; isAllCaps = false
-                setOnClickListener {
-                    BotService.instance?.nextVoice() ?: Toast.makeText(context, "Start Momo first", Toast.LENGTH_SHORT).show()
-                }
-            }).apply { solid() })
-            addView(card(Button(context).apply {
-                text = "Start Momo"; isAllCaps = false
-                setOnClickListener {
-                    val running = BotService.instance
-                    if (running != null) running.show()
-                    else {
-                        Toast.makeText(context, "Open Downloaded apps, then turn Momo on", Toast.LENGTH_LONG).show()
-                        startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                    }
-                }
-            }).apply { solid() })
-            addView(card(Button(context).apply {
-                text = "Stop Momo completely"; isAllCaps = false
-                setOnClickListener { BotService.instance?.shutdown() }
-            }).apply { solid() })
-            addView(TextView(context).apply { text = "History"; textSize = 20f; setTextColor(BROWN); setPadding(0, 24, 0, 24) })
+            addView(heading("History", 20f))
             addView(history)
         }
+        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
         setContentView(ScrollView(this).apply { fitsSystemWindows = true; setBackgroundColor(0xFFFFF4E0.toInt()); addView(page) })
     }
 

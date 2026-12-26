@@ -23,8 +23,11 @@ class BotService : AccessibilityService() {
     private lateinit var botLp: WindowManager.LayoutParams
     private var tts: android.speech.tts.TextToSpeech? = null
     private var bubble: TextView? = null
-    private val spoken = listOf("ओए! कोई काम दो ना", "मैं बोर हो रहा हूँ", "प्स्स्ट... मैं यहीं हूँ", "आज मोमोज़ खिलाओगे?",
-        "फ़ोन रख भी दो थोड़ा", "हीही, मैंने कुछ नहीं किया", "पानी पिया आपने?", "चलो कुछ मस्ती करें")
+    private val spoken: List<String> get() {
+        val n = if (who.isEmpty()) "" else " $who"
+        return listOf("ओए$n! कोई काम दो ना", "मैं बोर हो रहा हूँ$n", "प्स्स्ट$n... मैं यहीं हूँ", "आज मोमोज़ खिलाओगे$n?",
+            "फ़ोन रख भी दो थोड़ा", "हीही, मैंने कुछ नहीं किया", "पानी पिया आपने?", "चलो कुछ मस्ती करें")
+    }
     private var voiceAt = -1
 
     private fun voices() = (tts?.voices ?: emptySet()).filter { it.locale.language == "hi" }.sortedBy { it.name }
@@ -54,7 +57,7 @@ class BotService : AccessibilityService() {
     }
     @Volatile private var making = false
     private var player: android.media.MediaPlayer? = null
-    private fun clip(i: Int) = java.io.File(filesDir, "leda$i.wav")
+    private fun clip(i: Int) = java.io.File(filesDir, "leda${spoken[i].hashCode()}.wav")
 
     private fun play(i: Int): Boolean {
         if (!clip(i).exists()) return false
@@ -109,8 +112,12 @@ class BotService : AccessibilityService() {
             .getJSONObject("inlineData").getString("data")
         return android.util.Base64.decode(data, android.util.Base64.DEFAULT)
     }
-    private val lines = listOf("Oye! Koi kaam do na", "Main bore ho raha hoon", "Pssst... main yahin hoon", "Aaj momos khilaoge?",
-        "Phone rakh bhi do thoda", "Hehe, maine kuch nahi kiya", "Paani piya aapne?", "Chalo kuch masti karein")
+    private val who get() = getSharedPreferences("bot", MODE_PRIVATE).getString("name", "")!!.trim()
+    private val lines: List<String> get() {
+        val n = if (who.isEmpty()) "" else " $who"
+        return listOf("Oye$n! Koi kaam do na", "Main bore ho raha hoon$n", "Pssst$n... main yahin hoon", "Aaj momos khilaoge$n?",
+            "Phone rakh bhi do thoda", "Hehe, maine kuch nahi kiya", "Paani piya aapne?", "Chalo kuch masti karein")
+    }
     private var bin: ImageView? = null
     private var status: TextView? = null
     @Volatile var log = "No task yet"
@@ -119,8 +126,8 @@ class BotService : AccessibilityService() {
 
     override fun onServiceConnected() {
         instance = this
-        bot = ImageView(this).apply { setImageResource(R.drawable.ic_bot) }
-        val lp = params(130, 130).apply { gravity = Gravity.TOP or Gravity.START; y = 500 }
+        bot = ImageView(this).apply { setImageResource(R.drawable.ic_bot); background = Blob(); setPadding(16, 16, 16, 16) }
+        val lp = params(150, 150).apply { gravity = Gravity.TOP or Gravity.START; y = 500 }
         var x0 = 0f; var y0 = 0f; var px = 0; var py = 0; var moved = false
         bot.setOnTouchListener { _, e ->
             when (e.action) {
@@ -363,9 +370,9 @@ Rules:
 4. For popups, read the whole text and pick the button that serves the task. Never turn off security features or approve permissions, payments or logins: use fail and ask the user.
 5. Close ads with their skip or close button.
 6. Use done only when this screen proves the task is complete, and say what proves it. Otherwise continue, or use fail and say why.
-Reply with one JSON object: {"action":"open|tap|type|scroll|back|wait|done|fail","index":0,"text":"","risky":false,"why":"","memo":"","say":""}
-say: only with done or fail, one short friendly sentence in Hindi, Devanagari script, telling the result.
-open: text is the app name. type: index of an input. done or fail: text is the result. memo: short notes on what is finished and what remains. risky: true if this step sends, deletes, buys, posts or cannot be undone.""")
+Reply with one JSON object: {"action":"sleep|open|tap|type|scroll|back|wait|done|fail","index":0,"text":"","risky":false,"why":"","memo":"","say":""}
+say: only with done or fail, one short friendly sentence in Hindi, Devanagari script, telling the result. Address the user by name if known: $who
+sleep: only if the user asks you to close, hide or go to sleep. open: text is the app name. type: index of an input. done or fail: text is the result. memo: short notes on what is finished and what remains. risky: true if this step sends, deletes, buys, posts or cannot be undone.""")
             if (stop) return
             if (paused() || changes != seenChanges || front() != current) return@repeat
             val act = a.getString("action"); val text = a.optString("text")
@@ -374,6 +381,7 @@ open: text is the app name. type: index of an input. done or fail: text is the r
             val node = nodes.getOrNull(a.optInt("index", -1))
             val label = "${node?.text ?: ""} ${node?.contentDescription ?: ""} ${node?.viewIdResourceName ?: ""}"
             if (act == "done") { track("✅ $text", true); return }
+            if (act == "sleep") { track("✅ Momo is hidden. Open the app and tap Start Momo", true); ui.post { hidden = true; bot.visibility = View.GONE }; return }
             if (act == "fail") { track("❌ $text", true); return }
             track("Step ${step + 1}: $act ${a.optString("why")}")
             val risky = a.optBoolean("risky") ||
